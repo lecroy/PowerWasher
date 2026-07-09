@@ -1,0 +1,190 @@
+import * as THREE from 'three';
+import concreteUrl    from '../assets/textures/concrete_floor_02_diff_4k.jpg?url';
+import polystyreneUrl from '../assets/textures/polystyrene_diff_4k.jpg?url';
+
+// Mask covers surface-local coords: X ∈ [-80, 80], Y ∈ [-60, 60]
+const MASK_SIZE = 1024;
+const MASK_W    = 160; // total local units wide
+const MASK_H    = 120; // total local units tall
+
+export function createSurface(scene) {
+  const geometry = new THREE.PlaneGeometry(300, 300);
+
+  // Load surface textures
+  const tLoader = new THREE.TextureLoader();
+  function loadSurfaceTex(url) {
+    const t = tLoader.load(url);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    return t;
+  }
+  const concreteTex    = loadSurfaceTex(concreteUrl);
+  const polystyreneTex = loadSurfaceTex(polystyreneUrl);
+
+  // Clean-mask DataTexture: R channel = 0 dirty, 255 clean
+  const maskData    = new Uint8Array(MASK_SIZE * MASK_SIZE);
+  const maskTexture = new THREE.DataTexture(maskData, MASK_SIZE, MASK_SIZE, THREE.RedFormat);
+  maskTexture.magFilter = THREE.LinearFilter;
+  maskTexture.minFilter = THREE.LinearFilter;
+  maskTexture.needsUpdate = true;
+
+  // Stamp fills continuously every frame (fluid, no gaps in the trail as the
+  // cursor moves) but a weak jet fills slowly, so it takes real dwell time to
+  // fully clean a spot. NOMINAL_PASS_TIME is the dwell time a stampFraction of
+  // 1.0 would take to fully clean a spot — lower tiers take proportionally longer.
+  const NOMINAL_PASS_TIME = 0.15; // seconds
+  const POWER_JET_RATE = 255 / 0.02; // near-instant full clear while Power Jet is active
+  let stampHalfL_px = 22; // tier-0 defaults, overwritten by setStampParams()
+  let stampHalfH_px = 5;
+  let stampRate = 0.22 * 255 / NOMINAL_PASS_TIME; // intensity gained per second at texel center
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      fogColor:     { value: new THREE.Color(0x4fc3f7) },
+      fogNear:      { value: 30.0 },
+      fogFar:       { value: 65.0 },
+      panOffset:    { value: new THREE.Vector2(0, 0) },
+      cleanMask:    { value: maskTexture },
+      dirtySurface: { value: concreteTex },
+      cleanSurface: { value: polystyreneTex },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying float vFogDepth;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vFogDepth = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vFogDepth;
+      uniform vec3  fogColor;
+      uniform float fogNear;
+      uniform float fogFar;
+      uniform vec2  panOffset;
+      uniform sampler2D cleanMask;
+      uniform sampler2D dirtySurface;
+      uniform sampler2D cleanSurface;
+
+      void main() {
+        // surface-local coords scrolled by pan
+        vec2 local = (vUv - 0.5) * 300.0 + panOffset;
+        float wx   = local.x;
+        float wz   = -local.y * 0.3429;
+
+        // Perspective grid
+        vec2 minorC = vec2(wx, wz) / 1.0;
+        vec2 majorC = vec2(wx, wz) / 5.0;
+        vec2 mg = abs(fract(minorC - 0.5) - 0.5) / fwidth(minorC);
+        vec2 Mg = abs(fract(majorC - 0.5) - 0.5) / fwidth(majorC);
+        float minor = 1.0 - min(min(mg.x, mg.y), 1.0);
+        float major = 1.0 - min(min(Mg.x, Mg.y), 1.0);
+        float g = max(minor * 0.4, major * 0.85);
+
+        // Tile textures across the surface in local-space
+        vec2 texUV = local / 18.0;
+        vec3 dirtySample = texture2D(dirtySurface, texUV).rgb;
+        vec3 cleanSample = texture2D(cleanSurface, texUV).rgb;
+
+        // Lift shadows in the photographed textures so tinting can't just darken them
+        vec3 dirtyLifted = pow(dirtySample, vec3(0.5));
+        vec3 cleanLifted = pow(cleanSample, vec3(0.8));
+
+        // Dirty: vivid grass/moss — earthy but lively, not muddy
+        vec3 dirtyBase  = clamp(dirtyLifted * vec3(0.70, 0.92, 0.42), 0.0, 1.0);
+        vec3 dirtyLine  = clamp(dirtyLifted * vec3(0.88, 1.10, 0.56), 0.0, 1.0);
+        vec3 dirtyColor = mix(dirtyBase, dirtyLine, g * 0.45);
+
+        // Clean: warm sandstone — bright and clearly clean, not blinding white
+        vec3 cleanBase  = clamp(cleanLifted * vec3(0.95, 0.90, 0.80), 0.0, 1.0);
+        vec3 cleanLine  = clamp(cleanLifted * vec3(0.80, 0.76, 0.68), 0.0, 1.0);
+        vec3 cleanColor = mix(cleanBase, cleanLine, g * 0.55);
+
+        // Sample clean mask
+        vec2 maskUV = vec2(
+          (local.x + 80.0) / 160.0,
+          (local.y + 60.0) / 120.0
+        );
+        float rawClean = texture2D(cleanMask, maskUV).r;
+        float clean    = smoothstep(0.28, 0.52, rawClean);
+
+        vec3 color = mix(dirtyColor, cleanColor, clean);
+
+        float fog = smoothstep(fogNear, fogFar, vFogDepth);
+        color = mix(color, fogColor, fog);
+
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+    side: THREE.FrontSide,
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(0, 0, 0);
+  mesh.rotation.x = -0.35;
+  mesh.name = 'surface';
+  scene.add(mesh);
+
+  const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion).normalize();
+  // Inverse quaternion: converts world hit position → surface-local coords
+  const invQ = mesh.quaternion.clone().invert();
+
+  return {
+    mesh,
+    normal,
+
+    setPan(x, y) {
+      material.uniforms.panOffset.value.set(x, y);
+    },
+
+    // tier: current NOZZLE_TIERS entry; powerJetActive: force near-instant full clean
+    setStampParams(tier, powerJetActive) {
+      stampHalfL_px = tier.stampHalfL_px;
+      stampHalfH_px = tier.stampHalfH_px;
+      stampRate = powerJetActive ? POWER_JET_RATE : (tier.stampFraction * 255 / NOMINAL_PASS_TIME);
+    },
+
+    // worldHit: THREE.Vector3 from the surface plane raycaster hit
+    // panX/panY: current pan offset so the stamp tracks the scrolled grid
+    // delta: frame time — fill amount scales continuously with dwell time
+    stamp(worldHit, panX, panY, delta) {
+      // Convert world hit → surface local coords
+      const local = worldHit.clone().applyQuaternion(invQ);
+      // Offset by pan so the clean trail scrolls with the grid
+      const lx = local.x + panX;
+      const ly = local.y + panY;
+
+      // Convert to texel coords
+      const cx = (lx + MASK_W / 2) / MASK_W * MASK_SIZE;
+      const cy = (ly + MASK_H / 2) / MASK_H * MASK_SIZE;
+
+      // Lens-shaped stamp matching the nozzle sliver (elongated along local X).
+      const halfL_px = stampHalfL_px;
+      const halfH_px = stampHalfH_px;
+      for (let dy = -halfH_px; dy <= halfH_px; dy++) {
+        for (let dx = -halfL_px; dx <= halfL_px; dx++) {
+          const nx = dx / halfL_px;
+          if (Math.abs(nx) > 1.0) continue;
+          const maxDy = halfH_px * (1.0 - nx * nx);
+          if (Math.abs(dy) > maxDy) continue;
+          const px = Math.round(cx + dx);
+          const py = Math.round(cy + dy);
+          if (px < 0 || px >= MASK_SIZE || py < 0 || py >= MASK_SIZE) continue;
+          const idx = py * MASK_SIZE + px;
+          const nd = Math.sqrt((dx / halfL_px) * (dx / halfL_px) + (dy / halfH_px) * (dy / halfH_px));
+          maskData[idx] = Math.min(255, maskData[idx] + Math.round((1 - nd * nd) * stampRate * delta));
+        }
+      }
+      maskTexture.needsUpdate = true;
+    },
+
+    resetMask() {
+      maskData.fill(0);
+      maskTexture.needsUpdate = true;
+    },
+  };
+}

@@ -1,0 +1,83 @@
+// Nozzle tier progression: unlocked permanently as the player's score climbs.
+// Tier 0 matches today's default spray/stamp/jet dimensions exactly.
+export const NOZZLE_TIERS = [
+  {
+    id: 0,
+    name: 'Trickle',
+    icon: '💧',
+    threshold: 0,
+    hitHalfL: 0.85,
+    hitHalfH: 0.12,
+    stampHalfL_px: 22,
+    stampHalfH_px: 5,
+    stampFraction: 0.22,
+    jetRadiusTop: 0.04,
+    jetRadiusBottom: 0.12,
+    jetColor: [0.02, 0.18, 0.75],
+    mistPerFrame: 4,
+    mistSpread: 0.08,
+  },
+  {
+    id: 1,
+    name: 'Jet Stream',
+    icon: '🌊',
+    threshold: 750,
+    hitHalfL: 1.05,
+    hitHalfH: 0.16,
+    stampHalfL_px: 26,
+    stampHalfH_px: 7,
+    stampFraction: 0.35,
+    jetRadiusTop: 0.055,
+    jetRadiusBottom: 0.15,
+    jetColor: [0.05, 0.35, 0.85],
+    mistPerFrame: 6,
+    mistSpread: 0.10,
+  },
+  {
+    id: 2,
+    name: 'Power Nozzle',
+    icon: '⚡',
+    threshold: 2500,
+    hitHalfL: 1.3,
+    hitHalfH: 0.22,
+    stampHalfL_px: 30,
+    stampHalfH_px: 9,
+    stampFraction: 0.55,
+    jetRadiusTop: 0.07,
+    jetRadiusBottom: 0.19,
+    jetColor: [0.10, 0.55, 0.95],
+    mistPerFrame: 8,
+    mistSpread: 0.13,
+  },
+  {
+    id: 3,
+    name: 'Turbo Cannon',
+    icon: '🔱',
+    threshold: 6000,
+    hitHalfL: 1.6,
+    hitHalfH: 0.30,
+    stampHalfL_px: 36,
+    stampHalfH_px: 12,
+    stampFraction: 0.90,
+    jetRadiusTop: 0.09,
+    jetRadiusBottom: 0.24,
+    jetColor: [0.55, 0.85, 1.0],
+    mistPerFrame: 12,
+    mistSpread: 0.17,
+  },
+];
+
+// Highest-unlocked tier for a given total score.
+export function tierForScore(score) {
+  let result = NOZZLE_TIERS[0];
+  for (const t of NOZZLE_TIERS) {
+    if (score >= t.threshold) result = t;
+  }
+  return result;
+}
+
+// Next locked tier after the given tier, or null if already maxed.
+export function nextTier(currentTier) {
+  const idx = NOZZLE_TIERS.findIndex(t => t.id === currentTier.id);
+  return idx >= 0 && idx < NOZZLE_TIERS.length - 1 ? NOZZLE_TIERS[idx + 1] : null;
+}
