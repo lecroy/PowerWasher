@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import plasterUrl from '../assets/textures/rough_plaster_brick_04_diff_4k.jpg?url';
-import rustyUrl   from '../assets/textures/rusty_metal_02_diff_4k.jpg?url';
+import { getArmoredMaterial, attachWearUpdater } from './materials.js';
 
 const _tLoader = new THREE.TextureLoader();
 function _loadTex(url) {
@@ -11,7 +11,6 @@ function _loadTex(url) {
   return t;
 }
 const plasterTex = _loadTex(plasterUrl);
-const rustyTex   = _loadTex(rustyUrl);
 
 const COLORS = [
   0xc26a3a,  // bright brick red
@@ -204,10 +203,14 @@ export class DirtSystem {
       colorHex = COLORS[Math.floor(Math.random() * COLORS.length)];
     }
 
-    // Texture: armored → rusty metal, gold → none (shiny clean), others → plaster
-    const texMap = isArmored ? rustyTex : (isGold ? null : plasterTex);
+    // Texture: gold → none (shiny clean), others → plaster. Armored pieces
+    // skip this — they use the shared wear-blend material below instead.
+    const texMap = isGold ? null : plasterTex;
 
-    const mesh = new THREE.Mesh(makeGeometry(size), _makeMaterial(colorHex, emissive, texMap));
+    const mesh = new THREE.Mesh(
+      makeGeometry(size),
+      isArmored ? getArmoredMaterial() : _makeMaterial(colorHex, emissive, texMap)
+    );
     mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
 
     const pos = new THREE.Vector3(u, v, 0);
@@ -234,14 +237,12 @@ export class DirtSystem {
 
     // Armored extras — set AFTER userData so the assignments aren't overwritten
     if (isArmored) {
-      const shell = new THREE.Mesh(
-        makeGeometry(size * 1.18),
-        new THREE.MeshStandardMaterial({ color: 0xaabbcc, wireframe: true, transparent: true, opacity: 0.38 })
-      );
-      mesh.add(shell);
-      mesh.userData.shell     = shell;
-      mesh.userData.angularVel = new THREE.Vector3();
-      mesh.userData.maxHp     = hitsRequired;
+      mesh.userData.angularVel    = new THREE.Vector3();
+      mesh.userData.maxHp         = hitsRequired;
+      mesh.userData.wear          = 0; // 0 = full grime, 1 = fully clean
+      mesh.userData.wearTarget    = 0;
+      mesh.userData.emissiveFlash = 0; // hit-flash intensity, decays after each hit
+      attachWearUpdater(mesh, mesh.material);
     }
 
     if (hitsRequired > 1) this._hitPoints.set(mesh, hitsRequired);
