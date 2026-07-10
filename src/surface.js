@@ -48,6 +48,14 @@ export function createSurface(scene) {
       cleanMask:    { value: maskTexture },
       dirtySurface: { value: concreteTex },
       cleanSurface: { value: polystyreneTex },
+      // Per-level-theme parameters (defaults match today's hardcoded look exactly)
+      tileScale:      { value: 18.0 },
+      dirtyLift:      { value: 0.5 },
+      cleanLift:      { value: 0.8 },
+      dirtyTintBase:  { value: new THREE.Vector3(0.70, 0.92, 0.42) },
+      dirtyTintLine:  { value: new THREE.Vector3(0.88, 1.10, 0.56) },
+      cleanTintBase:  { value: new THREE.Vector3(0.95, 0.90, 0.80) },
+      cleanTintLine:  { value: new THREE.Vector3(0.80, 0.76, 0.68) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -69,6 +77,13 @@ export function createSurface(scene) {
       uniform sampler2D cleanMask;
       uniform sampler2D dirtySurface;
       uniform sampler2D cleanSurface;
+      uniform float tileScale;
+      uniform float dirtyLift;
+      uniform float cleanLift;
+      uniform vec3  dirtyTintBase;
+      uniform vec3  dirtyTintLine;
+      uniform vec3  cleanTintBase;
+      uniform vec3  cleanTintLine;
 
       void main() {
         // surface-local coords scrolled by pan
@@ -86,22 +101,22 @@ export function createSurface(scene) {
         float g = max(minor * 0.4, major * 0.85);
 
         // Tile textures across the surface in local-space
-        vec2 texUV = local / 18.0;
+        vec2 texUV = local / tileScale;
         vec3 dirtySample = texture2D(dirtySurface, texUV).rgb;
         vec3 cleanSample = texture2D(cleanSurface, texUV).rgb;
 
         // Lift shadows in the photographed textures so tinting can't just darken them
-        vec3 dirtyLifted = pow(dirtySample, vec3(0.5));
-        vec3 cleanLifted = pow(cleanSample, vec3(0.8));
+        vec3 dirtyLifted = pow(dirtySample, vec3(dirtyLift));
+        vec3 cleanLifted = pow(cleanSample, vec3(cleanLift));
 
-        // Dirty: vivid grass/moss — earthy but lively, not muddy
-        vec3 dirtyBase  = clamp(dirtyLifted * vec3(0.70, 0.92, 0.42), 0.0, 1.0);
-        vec3 dirtyLine  = clamp(dirtyLifted * vec3(0.88, 1.10, 0.56), 0.0, 1.0);
+        // Dirty tint (per level theme)
+        vec3 dirtyBase  = clamp(dirtyLifted * dirtyTintBase, 0.0, 1.0);
+        vec3 dirtyLine  = clamp(dirtyLifted * dirtyTintLine, 0.0, 1.0);
         vec3 dirtyColor = mix(dirtyBase, dirtyLine, g * 0.45);
 
-        // Clean: warm sandstone — bright and clearly clean, not blinding white
-        vec3 cleanBase  = clamp(cleanLifted * vec3(0.95, 0.90, 0.80), 0.0, 1.0);
-        vec3 cleanLine  = clamp(cleanLifted * vec3(0.80, 0.76, 0.68), 0.0, 1.0);
+        // Clean tint (per level theme)
+        vec3 cleanBase  = clamp(cleanLifted * cleanTintBase, 0.0, 1.0);
+        vec3 cleanLine  = clamp(cleanLifted * cleanTintLine, 0.0, 1.0);
         vec3 cleanColor = mix(cleanBase, cleanLine, g * 0.55);
 
         // Sample clean mask
@@ -139,6 +154,40 @@ export function createSurface(scene) {
 
     setPan(x, y) {
       material.uniforms.panOffset.value.set(x, y);
+    },
+
+    // Fire-and-forget: warms the browser's HTTP/decode cache for a theme's
+    // textures ahead of time so the later setTheme() swap has no load stutter.
+    preloadTheme(theme) {
+      Promise.all([theme.dirtyTexUrl(), theme.cleanTexUrl()]).then(([dirtyUrl, cleanUrl]) => {
+        loadSurfaceTex(dirtyUrl);
+        if (cleanUrl !== dirtyUrl) loadSurfaceTex(cleanUrl);
+      });
+    },
+
+    // theme: a LEVEL_THEMES entry (see levels.js). Swaps dirty/clean textures
+    // and their tint/lift/tileScale uniforms; disposes the previous textures
+    // to avoid leaking GPU memory across many level transitions.
+    async setTheme(theme) {
+      const [dirtyUrl, cleanUrl] = await Promise.all([theme.dirtyTexUrl(), theme.cleanTexUrl()]);
+      const newDirty = loadSurfaceTex(dirtyUrl);
+      const newClean = dirtyUrl === cleanUrl ? newDirty : loadSurfaceTex(cleanUrl);
+
+      const u = material.uniforms;
+      const oldDirty = u.dirtySurface.value;
+      const oldClean = u.cleanSurface.value;
+      u.dirtySurface.value = newDirty;
+      u.cleanSurface.value = newClean;
+      if (oldDirty !== newDirty && oldDirty !== newClean) oldDirty.dispose();
+      if (oldClean !== newDirty && oldClean !== newClean && oldClean !== oldDirty) oldClean.dispose();
+
+      u.tileScale.value = theme.tileScale;
+      u.dirtyLift.value = theme.dirtyLift;
+      u.cleanLift.value = theme.cleanLift;
+      u.dirtyTintBase.value.fromArray(theme.dirtyTintBase);
+      u.dirtyTintLine.value.fromArray(theme.dirtyTintLine);
+      u.cleanTintBase.value.fromArray(theme.cleanTintBase);
+      u.cleanTintLine.value.fromArray(theme.cleanTintLine);
     },
 
     // tier: current NOZZLE_TIERS entry; powerJetActive: force near-instant full clean
