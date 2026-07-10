@@ -85,9 +85,22 @@ export class DirtSystem {
     this._hitPoints = new Map();
     // Chunk → mesh array for culling streamed pieces
     this._chunkMeshes = new Map();
+    this._chunkColors = null; // null = use default COLORS palette
+    this._spawnSample = null; // null = use default full-field uniform spawn
   }
 
   setWave(n) { this._wave = n; }
+
+  // theme: a LEVEL_THEMES entry (see levels.js). chunkColors is optional —
+  // null keeps today's default palette (a v1 scope choice, see plan).
+  setTheme(theme) {
+    this._chunkColors = theme.chunkColors ?? null;
+  }
+
+  // shape: a LEVEL_SHAPES entry (see levels.js), or null for default full-field.
+  setShape(shape) {
+    this._spawnSample = shape && shape.sample ? shape.sample : null;
+  }
 
   spawn() {
     for (const m of this._objects) {
@@ -104,10 +117,10 @@ export class DirtSystem {
     const base = Math.min(120, 80 + (this._wave - 1) * 6);
     const count = base + Math.floor(Math.random() * 16);
     for (let i = 0; i < count; i++) {
-      this._spawnOne(
-        THREE.MathUtils.randFloat(-40, 40),
-        THREE.MathUtils.randFloat(-30, 30)
-      );
+      const [u, v] = this._spawnSample
+        ? this._spawnSample()
+        : [THREE.MathUtils.randFloat(-40, 40), THREE.MathUtils.randFloat(-30, 30)];
+      this._spawnOne(u, v);
     }
     return this._objects.length;
   }
@@ -201,7 +214,8 @@ export class DirtSystem {
       emissive = 0.12;
       hitsRequired = sizeClass === SIZE_CLASSES[2] ? 3 : 2;
     } else {
-      colorHex = COLORS[Math.floor(Math.random() * COLORS.length)];
+      const palette = this._chunkColors ?? COLORS;
+      colorHex = palette[Math.floor(Math.random() * palette.length)];
     }
 
     // Texture: armored → rusty metal, gold → none (shiny clean), others → plaster
@@ -259,7 +273,8 @@ export class DirtSystem {
 
   _spawnSmallAt(worldPos) {
     const size = THREE.MathUtils.randFloat(0.3, 0.55);
-    const colorHex = COLORS[Math.floor(Math.random() * COLORS.length)];
+    const smallPalette = this._chunkColors ?? COLORS;
+    const colorHex = smallPalette[Math.floor(Math.random() * smallPalette.length)];
     const mesh = new THREE.Mesh(makeGeometry(size), _makeMaterial(colorHex, 0.22, plasterTex));
     mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
 

@@ -13,7 +13,9 @@ import { Effects } from './effects.js';
 import { WaterJet } from './waterJet.js';
 import { UI } from './ui.js';
 import { initAudio, setSprayActive, playImpact, playComboTierUp, playCleanFanfare, startPowerJetMusic, stopPowerJetMusic, playUpgradeChime } from './audio.js';
-import { NOZZLE_TIERS, tierForScore, nextTier } from './progression.js';
+import { NOZZLE_TIERS, tierForScore, nextTier, NOZZLE_SHAPES, composeTierShape } from './progression.js';
+import { levelForWave, nextLevelForWave, shapeForWave } from './levels.js';
+import { loadProgress, saveProgress, computeParForWave, computeStars, advanceStreak } from './streak.js';
 
 // ── Chromatic aberration shader ───────────────────────────────────────────────
 const ChromaticAbShader = {
@@ -102,30 +104,54 @@ const effects = new Effects(scene, camera);
 const jet    = new WaterJet(scene, camera);
 const ui     = new UI();
 
-// ── Nozzle tier progression ──────────────────────────────────────────────────
+// ── Streak/shape progress (persisted) ────────────────────────────────────────
+let progress = loadProgress();
+
+// ── Nozzle tier (permanent, lifetime score) + shape (streak-earned, at risk) ──
 let currentTier = NOZZLE_TIERS[0];
+let currentShape = NOZZLE_SHAPES[progress.shapeRank] || NOZZLE_SHAPES[0];
+
+function applyComposed() {
+  const composed = composeTierShape(currentTier, currentShape);
+  spray.setTier(composed);
+  jet.setTier(composed);
+  surface.setStampParams(composed, ui.powerActive);
+}
 
 function applyTier(tier, { announce } = { announce: false }) {
-  spray.setTier(tier);
-  jet.setTier(tier);
-  surface.setStampParams(tier, ui.powerActive);
+  currentTier = tier;
+  applyComposed();
   ui.setNozzleTier(tier);
   if (announce) {
     ui.showUpgradeBanner(tier);
     playUpgradeChime();
   }
-  currentTier = tier;
 }
 applyTier(currentTier, { announce: false });
 
+function applyShape(shape) {
+  currentShape = shape;
+  applyComposed();
+  ui.setShapeDisplay(shape, progress.streakCount);
+}
+applyShape(currentShape);
+
 // ── Wave state ────────────────────────────────────────────────────────────────
-let waveNumber = 1;
+let waveNumber = progress.levelIndex > 0 ? progress.levelIndex : 1;
 let respawnPending = false;
+let currentLevel = levelForWave(waveNumber);
+let currentWavePieceCount = 0;
+
+surface.setTheme(currentLevel);
+dirt.setTheme(currentLevel);
+dirt.setShape(shapeForWave(waveNumber));
 
 function startWave() {
   dirt.setWave(waveNumber);
   const count = dirt.spawn();
+  currentWavePieceCount = count;
   ui.startWave(waveNumber, count);
+  surface.preloadTheme(nextLevelForWave(waveNumber));
 }
 startWave();
 
@@ -278,7 +304,16 @@ function animate() {
   // Wave clear
   if (dirt.objects.length === 0 && !respawnPending) {
     respawnPending = true;
-    ui.showCleanMessage();
+
+    const { parScore, parTime } = computeParForWave(waveNumber, currentWavePieceCount);
+    const rating = computeStars({ ...ui.getWaveStats(), parScore, parTime });
+    const { progress: nextProgress, event: streakEvent } = advanceStreak(progress, rating.stars);
+    progress = nextProgress;
+    progress.levelIndex = waveNumber; // saved early in case the tab closes mid-transition
+    saveProgress(progress);
+    applyShape(NOZZLE_SHAPES[progress.shapeRank] || NOZZLE_SHAPES[0]);
+
+    ui.showCleanMessage(currentLevel.name, rating, streakEvent);
     playCleanFanfare();
     setTimeout(() => {
       ui.hideCleanMessage();
@@ -286,6 +321,12 @@ function animate() {
       stopPowerJetMusic();
       jet.setPower(0);
       waveNumber++;
+      progress.levelIndex = waveNumber;
+      saveProgress(progress);
+      currentLevel = levelForWave(waveNumber);
+      surface.setTheme(currentLevel);
+      dirt.setTheme(currentLevel);
+      dirt.setShape(shapeForWave(waveNumber));
       panOffset.set(0, 0);
       panVel.set(0, 0);
       surface.setPan(0, 0);

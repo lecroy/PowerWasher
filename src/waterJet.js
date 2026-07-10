@@ -45,6 +45,7 @@ const jetFrag = `
   uniform float time;
   uniform float power;
   uniform vec3 tierColor;
+  uniform float skin; // 0=standard, 1=fan, 2=twin, 3=vortex
   varying vec2 vUv;
 
   vec3 hsl2rgb(float h, float s, float l) {
@@ -56,7 +57,21 @@ const jetFrag = `
     float r = abs(vUv.x - 0.5) * 2.0;
     float edge = 1.0 - smoothstep(0.5, 1.0, r);
     float shimmer = 0.7 + 0.3 * sin(vUv.y * 18.0 - time * 12.0);
-    float alpha = edge * shimmer * mix(0.38, 0.6, power);
+
+    float pattern = edge;
+    if (skin > 1.5 && skin < 2.5) {
+      // Twin Jet: two bright strands instead of one solid center
+      float d1 = abs(vUv.x - 0.28);
+      float d2 = abs(vUv.x - 0.72);
+      float twinShape = max(1.0 - smoothstep(0.0, 0.22, d1), 1.0 - smoothstep(0.0, 0.22, d2));
+      pattern = max(edge * 0.35, twinShape);
+    } else if (skin > 2.5) {
+      // Vortex: spiraling bands along the jet's length
+      float spiral = 0.5 + 0.5 * sin((vUv.y * 30.0 + vUv.x * 10.0) - time * 6.0);
+      pattern = edge * mix(0.55, 1.3, spiral);
+    }
+
+    float alpha = pattern * shimmer * mix(0.38, 0.6, power);
 
     vec3 normalCol = mix(tierColor, tierColor * 1.4, shimmer * 0.4);
     float hue = fract(time * 0.25 + vUv.y * 0.08);
@@ -66,6 +81,8 @@ const jetFrag = `
     gl_FragColor = vec4(col, alpha);
   }
 `;
+
+const JET_SKIN_INDEX = { standard: 0, fan: 1, twin: 2, vortex: 3 };
 
 export class WaterJet {
   constructor(scene, camera) {
@@ -89,6 +106,7 @@ export class WaterJet {
         time: { value: 0 },
         power: { value: 0 },
         tierColor: { value: new THREE.Vector3(0.02, 0.18, 0.75) },
+        skin: { value: 0 },
       },
       vertexShader: jetVert,
       fragmentShader: jetFrag,
@@ -126,6 +144,7 @@ export class WaterJet {
       tier.jetRadiusTop, tier.jetRadiusBottom, 1, 8, 6, true
     );
     this._jetMat.uniforms.tierColor.value.set(...tier.jetColor);
+    this._jetMat.uniforms.skin.value = JET_SKIN_INDEX[tier.jetSkin] ?? 0;
     this._mistPerFrame = tier.mistPerFrame;
     this._mistSpread = tier.mistSpread;
   }

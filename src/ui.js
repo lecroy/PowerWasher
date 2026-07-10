@@ -104,6 +104,38 @@ export class UI {
         background: linear-gradient(90deg, #ffe066, #ff8800);
       }
 
+      /* ── Nozzle shape (streak-earned, at risk) + streak counter ────── */
+      #shape-display {
+        font-size: 14px;
+        letter-spacing: 1px;
+        white-space: nowrap;
+        color: #7fffd4;
+        text-shadow: 0 0 8px rgba(127,255,212,0.6);
+      }
+      #streak-display {
+        font-size: 13px;
+        letter-spacing: 1px;
+        white-space: nowrap;
+        color: rgba(255,180,80,0.9);
+      }
+
+      /* ── Level-clear stars / near-miss / streak lines ────────────────── */
+      .clean-stars {
+        font-size: 26px;
+        letter-spacing: 4px;
+        color: #ffe066;
+        text-shadow: 0 0 12px rgba(255,224,102,0.8);
+      }
+      .clean-near-miss {
+        font-size: 14px;
+        color: rgba(255,220,180,0.85);
+      }
+      .clean-streak {
+        font-size: 16px;
+        color: #ff9a44;
+        text-shadow: 0 0 10px rgba(255,154,68,0.6);
+      }
+
       /* ── Right cluster: wave + progress ──────────────────── */
       #hud-right {
         display: flex;
@@ -371,6 +403,15 @@ export class UI {
     nozzleBarWrap.appendChild(this._nozzleProgressEl);
     left.appendChild(nozzleBarWrap);
 
+    // Nozzle shape (streak-earned) + streak counter
+    this._shapeEl = document.createElement('div');
+    this._shapeEl.id = 'shape-display';
+    left.appendChild(this._shapeEl);
+
+    this._streakEl = document.createElement('div');
+    this._streakEl.id = 'streak-display';
+    left.appendChild(this._streakEl);
+
     // Power Jet buildup bar
     this._powerBarWrap = document.createElement('div');
     this._powerBarWrap.id = 'power-bar-wrap';
@@ -589,7 +630,18 @@ export class UI {
     if (!this._powerActive) this._powerBuildup = 0;
   }
 
-  showCleanMessage() {
+  // Read-only snapshot of this wave's performance, for star-rating computation.
+  getWaveStats() {
+    return {
+      waveScore: this.score - this._waveStartScore,
+      elapsed: (performance.now() - this._waveStartTime) / 1000,
+      maxCombo: this._maxCombo,
+    };
+  }
+
+  // levelName: current LEVEL_THEMES entry's name; rating: streak.computeStars()
+  // result; streakEvent: streak.advanceStreak() event, for streak framing.
+  showCleanMessage(levelName, rating, streakEvent) {
     const elapsed = ((performance.now() - this._waveStartTime) / 1000).toFixed(1);
     const waveScore = this.score - this._waveStartScore;
 
@@ -607,10 +659,41 @@ export class UI {
     this._highScoreEl.textContent = this.highScore > 0 ? `BEST ${this.highScore.toLocaleString()}` : '';
 
     this.cleanTitle.textContent = newBest ? 'NEW BEST!' : 'SURFACE CLEAN!';
-    this.cleanStats.innerHTML =
-      `WAVE ${this._waveNumber} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
+
+    let statsHtml =
+      `${levelName ? levelName + ' &nbsp;·&nbsp; ' : ''}WAVE ${this._waveNumber} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
       `TIME ${elapsed}s &nbsp;·&nbsp; MAX COMBO ×${this._maxCombo}`;
+
+    if (rating) {
+      const stars = '★'.repeat(rating.stars) + '☆'.repeat(3 - rating.stars);
+      statsHtml += `<br><span class="clean-stars">${stars}</span>`;
+      if (rating.nearMiss) {
+        const nm = rating.nearMiss;
+        statsHtml += nm.axis === 'three-star'
+          ? `<br><span class="clean-near-miss">So close to 3★ — needed ${nm.parScore.toLocaleString()} pts or ×8 combo</span>`
+          : `<br><span class="clean-near-miss">So close to 2★ — needed ${nm.parTime.toFixed(0)}s or ×6 combo</span>`;
+      }
+    }
+    if (streakEvent) {
+      statsHtml += `<br><span class="clean-streak">${this._describeStreakEvent(streakEvent)}</span>`;
+    }
+    this.cleanStats.innerHTML = statsHtml;
     requestAnimationFrame(() => this.cleanEl.classList.add('visible'));
+  }
+
+  _describeStreakEvent(event) {
+    switch (event.type) {
+      case 'shape-gained':
+        return `🔥 STREAK ${event.streakCount} — ${event.shape.icon} ${event.shape.name.toUpperCase()} UNLOCKED!`;
+      case 'streak-continued':
+        return `🔥 STREAK ${event.streakCount}${event.shieldGained ? ' — SHIELD EARNED 🛡️' : ''}`;
+      case 'shield-saved':
+        return `🛡️ STREAK SHIELD USED — streak survives!`;
+      case 'demoted':
+        return `Streak lost — ${event.shape.icon} ${event.shape.name.toUpperCase()} retained. Win it back!`;
+      default:
+        return '';
+    }
   }
 
   endPowerJetUI() {
@@ -634,6 +717,12 @@ export class UI {
   // fraction: 0..1 progress toward the next tier (1 if already maxed)
   setNozzleProgress(fraction) {
     this._nozzleProgressEl.style.width = (fraction * 100) + '%';
+  }
+
+  // shape: current NOZZLE_SHAPES entry (see progression.js); streakCount: current streak
+  setShapeDisplay(shape, streakCount) {
+    this._shapeEl.textContent = `${shape.icon} ${shape.name.toUpperCase()}`;
+    this._streakEl.textContent = streakCount > 0 ? `🔥 STREAK ${streakCount}` : '';
   }
 
   showUpgradeBanner(tier) {

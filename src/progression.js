@@ -81,3 +81,95 @@ export function nextTier(currentTier) {
   const idx = NOZZLE_TIERS.findIndex(t => t.id === currentTier.id);
   return idx >= 0 && idx < NOZZLE_TIERS.length - 1 ? NOZZLE_TIERS[idx + 1] : null;
 }
+
+// Nozzle shapes: earned via level-streak performance, lost on a poor level
+// (see streak.js). Unlike NOZZLE_TIERS, these are never permanent — but every
+// rank is a STRICT improvement over the previous (wider and/or faster
+// clearing, never a trade-off), so losing a shape is unambiguously a step
+// back. Multipliers compose with whatever NOZZLE_TIERS entry is equipped.
+export const NOZZLE_SHAPES = [
+  {
+    id: 0,
+    name: 'Standard',
+    icon: '💧',
+    streakMilestone: 0,
+    hitScaleL: 1.0,
+    hitScaleH: 1.0,
+    stampScale: 1.0,
+    jetRadiusScale: 1.0,
+    jetSkin: 'standard',
+  },
+  {
+    id: 1,
+    name: 'Fan Spray',
+    icon: '🌫️',
+    streakMilestone: 2,
+    hitScaleL: 1.25,
+    hitScaleH: 1.3,
+    stampScale: 1.15,
+    jetRadiusScale: 1.3,
+    jetSkin: 'fan',
+  },
+  {
+    id: 2,
+    name: 'Twin Jet',
+    icon: '💦',
+    streakMilestone: 4,
+    hitScaleL: 1.4,
+    hitScaleH: 1.3,
+    stampScale: 1.3,
+    jetRadiusScale: 1.0,
+    jetSkin: 'twin',
+    dualLens: true,
+  },
+  {
+    id: 3,
+    name: 'Vortex',
+    icon: '🌀',
+    streakMilestone: 7,
+    hitScaleL: 1.6,
+    hitScaleH: 1.5,
+    stampScale: 1.5,
+    jetRadiusScale: 1.15,
+    jetSkin: 'vortex',
+    armorBonus: 1,
+  },
+];
+
+// Highest-earned shape for a given streak count.
+export function shapeForStreak(streak) {
+  let result = NOZZLE_SHAPES[0];
+  for (const s of NOZZLE_SHAPES) {
+    if (streak >= s.streakMilestone) result = s;
+  }
+  return result;
+}
+
+// Next locked shape after the given shape, or null if already maxed.
+export function nextShape(currentShape) {
+  const idx = NOZZLE_SHAPES.findIndex(s => s.id === currentShape.id);
+  return idx >= 0 && idx < NOZZLE_SHAPES.length - 1 ? NOZZLE_SHAPES[idx + 1] : null;
+}
+
+// One rank down from the given shape, or the same shape if already at 0.
+export function demoteShape(currentShape) {
+  const idx = NOZZLE_SHAPES.findIndex(s => s.id === currentShape.id);
+  return idx > 0 ? NOZZLE_SHAPES[idx - 1] : NOZZLE_SHAPES[0];
+}
+
+// Composes a tier + shape into the effective spray/stamp parameters.
+export function composeTierShape(tier, shape) {
+  return {
+    ...tier,
+    hitHalfL: tier.hitHalfL * shape.hitScaleL,
+    hitHalfH: tier.hitHalfH * shape.hitScaleH,
+    stampHalfL_px: Math.round(tier.stampHalfL_px * shape.hitScaleL),
+    stampHalfH_px: Math.round(tier.stampHalfH_px * shape.hitScaleH),
+    stampFraction: Math.min(1, tier.stampFraction * shape.stampScale),
+    jetRadiusTop: tier.jetRadiusTop * shape.jetRadiusScale,
+    jetRadiusBottom: tier.jetRadiusBottom * shape.jetRadiusScale,
+    jetSkin: shape.jetSkin,
+    dualLens: !!shape.dualLens,
+    armorBonus: shape.armorBonus || 0,
+  };
+}
