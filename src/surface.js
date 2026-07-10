@@ -60,7 +60,9 @@ export function createSurface(scene) {
       // 2=ring, 3=band, 4=corners. Params packed per-type — see regionSDF().
       regionType:       { value: 0.0 },
       regionParams:     { value: new THREE.Vector4(0, 0, 0, 0) },
-      regionEdgeColor:  { value: new THREE.Vector3(1.0, 0.85, 0.3) },
+      // Kept below the bloom pass's luminance threshold (~0.82) so the line
+      // stays crisp instead of blowing out into a big soft halo.
+      regionEdgeColor:  { value: new THREE.Vector3(0.95, 0.55, 0.08) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -166,12 +168,17 @@ export function createSurface(scene) {
 
         // Level play-region boundary: outside the zone always reads as
         // already-clean scenery (a sidewalk/driveway/etc the player isn't
-        // tasked with), with a bright edge line marking where the zone is.
+        // tasked with), with a crisp line marking where the zone is. Line
+        // width is derived from the screen-space rate of change of sdf
+        // (fwidth), so it stays a thin, consistent few pixels regardless of
+        // the region's size or which shape's (differently-scaled) SDF is
+        // active — no wide blurry falloff that swallows small regions.
         float sdf = regionSDF(local);
-        float insideRegion = 1.0 - step(0.0, sdf);
-        float edgeGlow = 1.0 - smoothstep(0.0, 0.7, abs(sdf));
+        float aaWidth = max(fwidth(sdf), 0.0005);
+        float insideRegion = 1.0 - smoothstep(-aaWidth, aaWidth, sdf);
+        float edgeLine = 1.0 - smoothstep(0.0, aaWidth * 2.5, abs(sdf));
         color = mix(cleanColor, color, insideRegion);
-        color = mix(color, regionEdgeColor, edgeGlow * 0.85);
+        color = mix(color, regionEdgeColor, edgeLine * 0.9);
 
         float fog = smoothstep(fogNear, fogFar, vFogDepth);
         color = mix(color, fogColor, fog);
