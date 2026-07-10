@@ -138,26 +138,28 @@ export class DirtSystem {
     const hpLeft = hp - 1;
     this._hitPoints.set(mesh, hpLeft);
 
-    // Flash white then restore to this piece's own emissive level
-    const baseEmissive = mesh.userData.baseEmissive ?? 0.18;
-    mesh.material.emissiveIntensity = 3.0;
-    setTimeout(() => {
-      if (mesh.material) mesh.material.emissiveIntensity = baseEmissive;
-    }, 80);
+    if (mesh.userData.isArmored) {
+      // Step the wear target toward "clean"; update() tweens mesh.userData.wear
+      // toward this over ~150ms. This is per-mesh state, not the material's —
+      // the armored material is shared across every armored chunk (see
+      // materials.js) so per-chunk state must live on the mesh, not the material.
+      mesh.userData.wearTarget = 1 - hpLeft / mesh.userData.maxHp;
+      mesh.userData.emissiveFlash = 3.0;
+      setTimeout(() => { if (mesh.userData) mesh.userData.emissiveFlash = 0; }, 80);
+    } else {
+      // Flash white then restore to this piece's own emissive level
+      const baseEmissive = mesh.userData.baseEmissive ?? 0.18;
+      mesh.material.emissiveIntensity = 3.0;
+      setTimeout(() => {
+        if (mesh.material) mesh.material.emissiveIntensity = baseEmissive;
+      }, 80);
+    }
 
     // Angular spin impulse — armored pieces visibly roll more with each hit
     if (mesh.userData.angularVel) {
       mesh.userData.angularVel.x += (Math.random() - 0.5) * 14.0;
       mesh.userData.angularVel.y += (Math.random() - 0.5) * 14.0;
       mesh.userData.angularVel.z += (Math.random() - 0.5) *  8.0;
-    }
-
-    // Shell cracks: fade opacity and expand scale toward the final hit
-    if (mesh.userData.shell && mesh.userData.maxHp) {
-      const frac = hpLeft / mesh.userData.maxHp; // 1.0 → 0.0 as hits accumulate
-      const shell = mesh.userData.shell;
-      shell.material.opacity = 0.12 + frac * 0.26;        // 0.38 → 0.12
-      shell.scale.setScalar(1.0 + (1.0 - frac) * 0.18);  // swells slightly as it breaks
     }
 
     // Small knockback so it visibly reacts to the impact
@@ -359,13 +361,21 @@ export class DirtSystem {
   update(delta) {
     for (const m of this._objects) {
       const v = m.userData.angularVel;
-      if (!v || v.lengthSq() < 0.0002) continue;
-      m.rotation.x += v.x * delta;
-      m.rotation.y += v.y * delta;
-      m.rotation.z += v.z * delta;
-      // Slower decay — spin lingers ~1s so hits visibly stack
-      const decay = Math.exp(-2.5 * delta);
-      v.multiplyScalar(decay);
+      if (v && v.lengthSq() >= 0.0002) {
+        m.rotation.x += v.x * delta;
+        m.rotation.y += v.y * delta;
+        m.rotation.z += v.z * delta;
+        // Slower decay — spin lingers ~1s so hits visibly stack
+        const decay = Math.exp(-2.5 * delta);
+        v.multiplyScalar(decay);
+      }
+
+      // Wear tween must NOT be gated behind the angularVel early-exit above —
+      // spin decays to ~0 within a second of the last hit, but wear should
+      // keep easing toward its target independently of that.
+      if (m.userData.isArmored) {
+        m.userData.wear += (m.userData.wearTarget - m.userData.wear) * Math.min(1, delta * 8);
+      }
     }
   }
 }
