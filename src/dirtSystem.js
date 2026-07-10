@@ -89,6 +89,7 @@ export class DirtSystem {
     this._chunkColors = null; // null = use default COLORS palette
     this._spawnSample = null; // null = use default full-field uniform spawn
     this._region = null; // null = no constraint (revealChunks can spawn anywhere)
+    this._maxPieces = null; // null = keep the wave-indexed count as-is
   }
 
   setWave(n) { this._wave = n; }
@@ -103,6 +104,7 @@ export class DirtSystem {
   setShape(shape) {
     this._spawnSample = shape && shape.sample ? shape.sample : null;
     this._region = shape && shape.region && shape.region.type !== 'full' ? shape.region : null;
+    this._maxPieces = shape && shape.maxPieces ? shape.maxPieces : null;
   }
 
   spawn() {
@@ -118,7 +120,8 @@ export class DirtSystem {
 
     // More pieces each wave, up to 120
     const base = Math.min(120, 80 + (this._wave - 1) * 6);
-    const count = base + Math.floor(Math.random() * 16);
+    let count = base + Math.floor(Math.random() * 16);
+    if (this._maxPieces) count = Math.min(count, this._maxPieces);
     for (let i = 0; i < count; i++) {
       const [u, v] = this._spawnSample
         ? this._spawnSample()

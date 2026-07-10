@@ -80,26 +80,31 @@ export function nextLevelForWave(wave) {
 // is the same geometry expressed as plain params surface.js turns into shader
 // uniforms, so the boundary is actually visible on the ground (not just
 // implied by chunk placement) — see surface.js's setRegion()/regionSDF().
+//
+// Order matters: shapeForWave() cycles through this array in order, so
+// index 0 is what brand-new players see first. Full Field (the whole
+// pannable ±40/±30 area, unbounded) is deliberately LAST — it requires
+// panning to fully explore and clear, which is confusing before a player
+// has learned the ropes. Starter Patch (small, bounded, quick to clear)
+// goes first instead, for onboarding.
 export const LEVEL_SHAPES = [
   {
     id: 0,
-    name: 'Full Field',
-    region: { type: 'full' },
-    sample: () => [randFloat(-FIELD_HALF_W, FIELD_HALF_W), randFloat(-FIELD_HALF_H, FIELD_HALF_H)],
-  },
-  {
-    id: 1,
-    name: 'Center Patch',
-    region: { type: 'ellipse', rx: VISIBLE_HALF_W * 0.85, ry: VISIBLE_HALF_H * 0.85 },
+    name: 'Starter Patch',
+    region: { type: 'ellipse', rx: VISIBLE_HALF_W * 0.45, ry: VISIBLE_HALF_H * 0.45 },
+    // Wave-indexed piece counts (80-120+) badly overcrowd this small an area —
+    // cap it so a brand-new player gets a handful of clearly readable,
+    // individually-clickable targets instead of a crammed overlapping pile.
+    maxPieces: 16,
     sample: () => {
-      const rx = VISIBLE_HALF_W * 0.85, ry = VISIBLE_HALF_H * 0.85;
+      const rx = VISIBLE_HALF_W * 0.45, ry = VISIBLE_HALF_H * 0.45;
       const theta = randFloat(0, Math.PI * 2);
       const r = Math.sqrt(Math.random());
       return [r * rx * Math.cos(theta), r * ry * Math.sin(theta)];
     },
   },
   {
-    id: 2,
+    id: 1,
     name: 'Border Frame',
     region: {
       type: 'ring',
@@ -118,7 +123,7 @@ export const LEVEL_SHAPES = [
     },
   },
   {
-    id: 3,
+    id: 2,
     name: 'Diagonal Path',
     region: (() => {
       const dirNorm = Math.hypot(VISIBLE_HALF_W, VISIBLE_HALF_H);
@@ -146,7 +151,7 @@ export const LEVEL_SHAPES = [
     },
   },
   {
-    id: 4,
+    id: 3,
     name: 'Four Corners',
     region: {
       type: 'corners',
@@ -162,6 +167,23 @@ export const LEVEL_SHAPES = [
       const oy = signY * (VISIBLE_HALF_H - cornerH * 0.5);
       return [ox + randFloat(-cornerW / 2, cornerW / 2), oy + randFloat(-cornerH / 2, cornerH / 2)];
     },
+  },
+  {
+    id: 4,
+    name: 'Center Patch',
+    region: { type: 'ellipse', rx: VISIBLE_HALF_W * 0.85, ry: VISIBLE_HALF_H * 0.85 },
+    sample: () => {
+      const rx = VISIBLE_HALF_W * 0.85, ry = VISIBLE_HALF_H * 0.85;
+      const theta = randFloat(0, Math.PI * 2);
+      const r = Math.sqrt(Math.random());
+      return [r * rx * Math.cos(theta), r * ry * Math.sin(theta)];
+    },
+  },
+  {
+    id: 5,
+    name: 'Full Field',
+    region: { type: 'full' },
+    sample: () => [randFloat(-FIELD_HALF_W, FIELD_HALF_W), randFloat(-FIELD_HALF_H, FIELD_HALF_H)],
   },
 ];
 
