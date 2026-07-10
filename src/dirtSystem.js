@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import plasterUrl from '../assets/textures/rough_plaster_brick_04_diff_4k.jpg?url';
 import rustyUrl   from '../assets/textures/rusty_metal_02_diff_4k.jpg?url';
+import { regionContains } from './levels.js';
 
 const _tLoader = new THREE.TextureLoader();
 function _loadTex(url) {
@@ -87,6 +88,7 @@ export class DirtSystem {
     this._chunkMeshes = new Map();
     this._chunkColors = null; // null = use default COLORS palette
     this._spawnSample = null; // null = use default full-field uniform spawn
+    this._region = null; // null = no constraint (revealChunks can spawn anywhere)
   }
 
   setWave(n) { this._wave = n; }
@@ -100,6 +102,7 @@ export class DirtSystem {
   // shape: a LEVEL_SHAPES entry (see levels.js), or null for default full-field.
   setShape(shape) {
     this._spawnSample = shape && shape.sample ? shape.sample : null;
+    this._region = shape && shape.region && shape.region.type !== 'full' ? shape.region : null;
   }
 
   spawn() {
@@ -313,6 +316,15 @@ export class DirtSystem {
         const key = cx + ',' + cy;
         if (this._seeded.has(key)) continue;
         this._seeded.add(key);
+
+        // Respect the level shape's boundary — don't stream extra dirt into
+        // cells outside the current region (test the cell's center).
+        if (this._region) {
+          const cellCx = cx * CHUNK + CHUNK / 2;
+          const cellCy = cy * CHUNK + CHUNK / 2;
+          if (!regionContains(this._region, cellCx, cellCy)) continue;
+        }
+
         const density = Math.min(4 + this._wave, 10);
         for (let i = 0; i < density; i++) {
           this._spawnOne(

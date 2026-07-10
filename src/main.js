@@ -144,7 +144,11 @@ let currentWavePieceCount = 0;
 
 surface.setTheme(currentLevel);
 dirt.setTheme(currentLevel);
-dirt.setShape(shapeForWave(waveNumber));
+{
+  const shape = shapeForWave(waveNumber);
+  dirt.setShape(shape);
+  surface.setRegion(shape.region);
+}
 
 function startWave() {
   dirt.setWave(waveNumber);
@@ -326,7 +330,11 @@ function animate() {
       currentLevel = levelForWave(waveNumber);
       surface.setTheme(currentLevel);
       dirt.setTheme(currentLevel);
-      dirt.setShape(shapeForWave(waveNumber));
+      {
+        const shape = shapeForWave(waveNumber);
+        dirt.setShape(shape);
+        surface.setRegion(shape.region);
+      }
       panOffset.set(0, 0);
       panVel.set(0, 0);
       surface.setPan(0, 0);

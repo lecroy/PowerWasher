@@ -56,6 +56,11 @@ export function createSurface(scene) {
       dirtyTintLine:  { value: new THREE.Vector3(0.88, 1.10, 0.56) },
       cleanTintBase:  { value: new THREE.Vector3(0.95, 0.90, 0.80) },
       cleanTintLine:  { value: new THREE.Vector3(0.80, 0.76, 0.68) },
+      // Level-shape play region: 0=full field (no boundary), 1=ellipse,
+      // 2=ring, 3=band, 4=corners. Params packed per-type — see regionSDF().
+      regionType:       { value: 0.0 },
+      regionParams:     { value: new THREE.Vector4(0, 0, 0, 0) },
+      regionEdgeColor:  { value: new THREE.Vector3(1.0, 0.85, 0.3) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -84,6 +89,36 @@ export function createSurface(scene) {
       uniform vec3  dirtyTintLine;
       uniform vec3  cleanTintBase;
       uniform vec3  cleanTintLine;
+      uniform float regionType;
+      uniform vec4  regionParams;
+      uniform vec3  regionEdgeColor;
+
+      // Signed-distance-ish test for the level's play region: negative =
+      // inside (the objective area), positive = outside (already-clean
+      // scenery). Not a true SDF for every shape but accurate enough for a
+      // crisp boundary line via smoothstep.
+      float regionSDF(vec2 p) {
+        if (regionType < 0.5) {
+          return -1.0; // full field: always inside, no boundary
+        } else if (regionType < 1.5) {
+          // ellipse: params = (rx, ry, _, _)
+          vec2 n = p / regionParams.xy;
+          return length(n) - 1.0;
+        } else if (regionType < 2.5) {
+          // ring: params = (rxOuter, ryOuter, rxInner, ryInner)
+          float outer = length(p / regionParams.xy) - 1.0;
+          float inner = 1.0 - length(p / regionParams.zw);
+          return max(outer, inner);
+        } else if (regionType < 3.5) {
+          // band: params = (perpX, perpY, halfWidth, _)
+          return abs(dot(p, regionParams.xy)) - regionParams.z;
+        } else {
+          // corners: params = (cornerW, cornerH, marginX, marginY)
+          vec2 q = abs(p) - vec2(regionParams.z, regionParams.w);
+          vec2 d2 = abs(q) - vec2(regionParams.x, regionParams.y) * 0.5;
+          return max(d2.x, d2.y);
+        }
+      }
 
       void main() {
         // surface-local coords scrolled by pan
@@ -128,6 +163,15 @@ export function createSurface(scene) {
         float clean    = smoothstep(0.28, 0.52, rawClean);
 
         vec3 color = mix(dirtyColor, cleanColor, clean);
+
+        // Level play-region boundary: outside the zone always reads as
+        // already-clean scenery (a sidewalk/driveway/etc the player isn't
+        // tasked with), with a bright edge line marking where the zone is.
+        float sdf = regionSDF(local);
+        float insideRegion = 1.0 - step(0.0, sdf);
+        float edgeGlow = 1.0 - smoothstep(0.0, 0.7, abs(sdf));
+        color = mix(cleanColor, color, insideRegion);
+        color = mix(color, regionEdgeColor, edgeGlow * 0.85);
 
         float fog = smoothstep(fogNear, fogFar, vFogDepth);
         color = mix(color, fogColor, fog);
@@ -188,6 +232,31 @@ export function createSurface(scene) {
       u.dirtyTintLine.value.fromArray(theme.dirtyTintLine);
       u.cleanTintBase.value.fromArray(theme.cleanTintBase);
       u.cleanTintLine.value.fromArray(theme.cleanTintLine);
+    },
+
+    // region: a LEVEL_SHAPES entry's `region` descriptor (see levels.js).
+    // Renders the play-region boundary directly on the surface so the zone
+    // is actually visible, not just implied by where dirt chunks spawn.
+    setRegion(region) {
+      const u = material.uniforms;
+      const typeIndex = { full: 0, ellipse: 1, ring: 2, band: 3, corners: 4 }[region.type] ?? 0;
+      u.regionType.value = typeIndex;
+      switch (region.type) {
+        case 'ellipse':
+          u.regionParams.value.set(region.rx, region.ry, 0, 0);
+          break;
+        case 'ring':
+          u.regionParams.value.set(region.rxOuter, region.ryOuter, region.rxInner, region.ryInner);
+          break;
+        case 'band':
+          u.regionParams.value.set(region.perpX, region.perpY, region.halfWidth, 0);
+          break;
+        case 'corners':
+          u.regionParams.value.set(region.cornerW, region.cornerH, region.marginX, region.marginY);
+          break;
+        default:
+          u.regionParams.value.set(0, 0, 0, 0);
+      }
     },
 
     // tier: current NOZZLE_TIERS entry; powerJetActive: force near-instant full clean
