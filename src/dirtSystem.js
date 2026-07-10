@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import plasterUrl from '../assets/textures/rough_plaster_brick_04_diff_4k.jpg?url';
-import rustyUrl   from '../assets/textures/rusty_metal_02_diff_4k.jpg?url';
+import { getArmoredMaterial, attachWearUpdater } from './materials.js';
 
 const _tLoader = new THREE.TextureLoader();
 function _loadTex(url) {
@@ -11,7 +11,6 @@ function _loadTex(url) {
   return t;
 }
 const plasterTex = _loadTex(plasterUrl);
-const rustyTex   = _loadTex(rustyUrl);
 
 const COLORS = [
   0xc26a3a,  // bright brick red
@@ -139,26 +138,28 @@ export class DirtSystem {
     const hpLeft = hp - 1;
     this._hitPoints.set(mesh, hpLeft);
 
-    // Flash white then restore to this piece's own emissive level
-    const baseEmissive = mesh.userData.baseEmissive ?? 0.18;
-    mesh.material.emissiveIntensity = 3.0;
-    setTimeout(() => {
-      if (mesh.material) mesh.material.emissiveIntensity = baseEmissive;
-    }, 80);
+    if (mesh.userData.isArmored) {
+      // Step the wear target toward "clean"; update() tweens mesh.userData.wear
+      // toward this over ~150ms. This is per-mesh state, not the material's —
+      // the armored material is shared across every armored chunk (see
+      // materials.js) so per-chunk state must live on the mesh, not the material.
+      mesh.userData.wearTarget = 1 - hpLeft / mesh.userData.maxHp;
+      mesh.userData.emissiveFlash = 3.0;
+      setTimeout(() => { if (mesh.userData) mesh.userData.emissiveFlash = 0; }, 80);
+    } else {
+      // Flash white then restore to this piece's own emissive level
+      const baseEmissive = mesh.userData.baseEmissive ?? 0.18;
+      mesh.material.emissiveIntensity = 3.0;
+      setTimeout(() => {
+        if (mesh.material) mesh.material.emissiveIntensity = baseEmissive;
+      }, 80);
+    }
 
     // Angular spin impulse — armored pieces visibly roll more with each hit
     if (mesh.userData.angularVel) {
       mesh.userData.angularVel.x += (Math.random() - 0.5) * 14.0;
       mesh.userData.angularVel.y += (Math.random() - 0.5) * 14.0;
       mesh.userData.angularVel.z += (Math.random() - 0.5) *  8.0;
-    }
-
-    // Shell cracks: fade opacity and expand scale toward the final hit
-    if (mesh.userData.shell && mesh.userData.maxHp) {
-      const frac = hpLeft / mesh.userData.maxHp; // 1.0 → 0.0 as hits accumulate
-      const shell = mesh.userData.shell;
-      shell.material.opacity = 0.12 + frac * 0.26;        // 0.38 → 0.12
-      shell.scale.setScalar(1.0 + (1.0 - frac) * 0.18);  // swells slightly as it breaks
     }
 
     // Small knockback so it visibly reacts to the impact
@@ -204,10 +205,14 @@ export class DirtSystem {
       colorHex = COLORS[Math.floor(Math.random() * COLORS.length)];
     }
 
-    // Texture: armored → rusty metal, gold → none (shiny clean), others → plaster
-    const texMap = isArmored ? rustyTex : (isGold ? null : plasterTex);
+    // Texture: gold → none (shiny clean), others → plaster. Armored pieces
+    // skip this — they use the shared wear-blend material below instead.
+    const texMap = isGold ? null : plasterTex;
 
-    const mesh = new THREE.Mesh(makeGeometry(size), _makeMaterial(colorHex, emissive, texMap));
+    const mesh = new THREE.Mesh(
+      makeGeometry(size),
+      isArmored ? getArmoredMaterial() : _makeMaterial(colorHex, emissive, texMap)
+    );
     mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
 
     const pos = new THREE.Vector3(u, v, 0);
@@ -234,14 +239,12 @@ export class DirtSystem {
 
     // Armored extras — set AFTER userData so the assignments aren't overwritten
     if (isArmored) {
-      const shell = new THREE.Mesh(
-        makeGeometry(size * 1.18),
-        new THREE.MeshStandardMaterial({ color: 0xaabbcc, wireframe: true, transparent: true, opacity: 0.38 })
-      );
-      mesh.add(shell);
-      mesh.userData.shell     = shell;
-      mesh.userData.angularVel = new THREE.Vector3();
-      mesh.userData.maxHp     = hitsRequired;
+      mesh.userData.angularVel    = new THREE.Vector3();
+      mesh.userData.maxHp         = hitsRequired;
+      mesh.userData.wear          = 0; // 0 = full grime, 1 = fully clean
+      mesh.userData.wearTarget    = 0;
+      mesh.userData.emissiveFlash = 0; // hit-flash intensity, decays after each hit
+      attachWearUpdater(mesh, mesh.material);
     }
 
     if (hitsRequired > 1) this._hitPoints.set(mesh, hitsRequired);
@@ -358,13 +361,21 @@ export class DirtSystem {
   update(delta) {
     for (const m of this._objects) {
       const v = m.userData.angularVel;
-      if (!v || v.lengthSq() < 0.0002) continue;
-      m.rotation.x += v.x * delta;
-      m.rotation.y += v.y * delta;
-      m.rotation.z += v.z * delta;
-      // Slower decay — spin lingers ~1s so hits visibly stack
-      const decay = Math.exp(-2.5 * delta);
-      v.multiplyScalar(decay);
+      if (v && v.lengthSq() >= 0.0002) {
+        m.rotation.x += v.x * delta;
+        m.rotation.y += v.y * delta;
+        m.rotation.z += v.z * delta;
+        // Slower decay — spin lingers ~1s so hits visibly stack
+        const decay = Math.exp(-2.5 * delta);
+        v.multiplyScalar(decay);
+      }
+
+      // Wear tween must NOT be gated behind the angularVel early-exit above —
+      // spin decays to ~0 within a second of the last hit, but wear should
+      // keep easing toward its target independently of that.
+      if (m.userData.isArmored) {
+        m.userData.wear += (m.userData.wearTarget - m.userData.wear) * Math.min(1, delta * 8);
+      }
     }
   }
 }
