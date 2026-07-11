@@ -1,16 +1,16 @@
-// Level themes (surface texture reskins) and level shapes (procedural dirt
-// spawn-region patterns). Levels are wave-indexed reskins/structural variety —
-// difficulty itself stays driven by dirtSystem's existing wave-indexed formulas.
+// Authored levels: each one pairs a real-world pressure-washing job (the
+// region shape) with the surface texture that sells it — a round patio pad,
+// a sidewalk run, a gravel driveway, the side of a house. Shape and texture
+// are deliberately NOT independent axes anymore: a driveway that renders as
+// barn planks reads as noise, not variety. The list loops forever past the
+// end, and difficulty stays driven by dirtSystem's wave-indexed formulas.
 
 export const FIELD_HALF_W = 40; // matches dirtSystem.spawn()'s existing randFloat(-40, 40) — the
-export const FIELD_HALF_H = 30; // full pannable field; only "Full Field" itself uses this directly.
+export const FIELD_HALF_H = 30; // full pannable field; only Open Yard uses this directly.
 
-// Non-full-field shapes are sized against the camera's default (unpanned)
-// visible frustum, not the full pannable field — empirically calibrated: the
-// full ±40/±30 field is mostly only reachable by panning, so a region sized
-// as a fraction of it (e.g. 55%) renders far larger than the screen and its
-// boundary edge never appears on screen. ~9 x ~6.5 comfortably fits the
-// default view with a visible edge.
+// Bounded jobs are sized against the camera's default (unpanned) visible
+// frustum (~±9 × ±6.5 local units) so the whole work area and its boundary
+// are on screen without panning.
 const VISIBLE_HALF_W = 9;
 const VISIBLE_HALF_H = 6.5;
 
@@ -18,175 +18,138 @@ function randFloat(min, max) {
   return min + Math.random() * (max - min);
 }
 
-// ── Level themes ──────────────────────────────────────────────────────────
-export const LEVEL_THEMES = [
+// ── Surface themes (dirty layer only — clean + outside are global) ─────────
+const CONCRETE = {
+  dirtyTexUrl: () => import('../assets/textures/concrete_floor_02_diff_4k.jpg?url').then(m => m.default),
+  tileScale: 18.0,
+  dirtyLift: 0.72,
+  dirtyTintBase: [0.72, 0.64, 0.52],
+  dirtyTintLine: [0.88, 0.82, 0.70],
+  chunkColors: null, // null = keep DirtSystem's default palette
+};
+
+const GRAVEL = {
+  dirtyTexUrl: () => import('../assets/textures/driveway/ground_grey_diff_4k.jpg?url').then(m => m.default),
+  tileScale: 14.0,
+  dirtyLift: 0.78,
+  dirtyTintBase: [0.62, 0.56, 0.48],
+  dirtyTintLine: [0.78, 0.72, 0.62],
+  chunkColors: null,
+};
+
+const WOOD_SIDING = {
+  dirtyTexUrl: () => import('../assets/textures/old-barn/weathered_brown_planks_diff_4k.jpg?url').then(m => m.default),
+  tileScale: 8.0,
+  dirtyLift: 0.75,
+  dirtyTintBase: [0.60, 0.45, 0.32],
+  dirtyTintLine: [0.74, 0.58, 0.42],
+  chunkColors: null,
+};
+
+// ── Shape builders ──────────────────────────────────────────────────────────
+// sample() returns [u, v] in the same surface-local space dirtSystem.spawn()
+// uses; `region` is the matching geometry surface.js renders as a boundary
+// and measures for the wash-completion fraction.
+//
+// cy shifts the job up-screen (local +y): the local origin projects low in
+// the camera frame and the HUD pods dock along the bottom edge, so a region
+// centered at (0,0) sits half-hidden behind the HUD. ~+2 to +3 centers each
+// job in the unobstructed part of the view.
+function circleShape(name, r, cy, maxPieces) {
+  return {
+    name,
+    region: { type: 'ellipse', rx: r, ry: r, cx: 0, cy },
+    maxPieces,
+    sample: () => {
+      const theta = randFloat(0, Math.PI * 2);
+      const rad = r * Math.sqrt(Math.random());
+      return [rad * Math.cos(theta), cy + rad * Math.sin(theta)];
+    },
+  };
+}
+
+function rectShape(name, halfW, halfH, cy, maxPieces) {
+  return {
+    name,
+    region: { type: 'rect', halfW, halfH, cx: 0, cy },
+    maxPieces,
+    sample: () => [randFloat(-halfW, halfW), cy + randFloat(-halfH, halfH)],
+  };
+}
+
+const OPEN_FIELD_SHAPE = {
+  name: 'Open Field',
+  region: { type: 'full' },
+  sample: () => [randFloat(-FIELD_HALF_W, FIELD_HALF_W), randFloat(-FIELD_HALF_H, FIELD_HALF_H)],
+};
+
+// ── The level list ──────────────────────────────────────────────────────────
+// Order is the onboarding arc: jobs grow from a single glanceable pad to a
+// full pan-around yard. maxPieces keeps debris density proportionate to each
+// job's area (the wave formula alone would cram 80+ chunks onto the pad).
+export const LEVELS = [
   {
-    id: 0,
-    name: 'Backyard Patio',
-    dirtyTexUrl: () => import('../assets/textures/concrete_floor_02_diff_4k.jpg?url').then(m => m.default),
-    tileScale: 18.0,
-    dirtyLift: 0.72,
-    dirtyTintBase: [0.72, 0.64, 0.52],
-    dirtyTintLine: [0.88, 0.82, 0.70],
-    chunkColors: null, // null = keep DirtSystem's default palette
+    // Small round pad — future art pass turns this into a manhole cover.
+    name: 'Patio Pad',
+    theme: CONCRETE,
+    shape: circleShape('Round Pad', 2.6, 2.0, 14),
   },
   {
-    id: 1,
+    name: 'Front Sidewalk',
+    theme: CONCRETE,
+    shape: rectShape('Sidewalk Run', 8.6, 1.6, 2.4, 22),
+  },
+  {
+    // Tall lane receding up-screen, like looking down a driveway apron.
     name: 'Gravel Driveway',
-    dirtyTexUrl: () => import('../assets/textures/driveway/ground_grey_diff_4k.jpg?url').then(m => m.default),
-    tileScale: 14.0,
-    dirtyLift: 0.78,
-    dirtyTintBase: [0.62, 0.56, 0.48],
-    dirtyTintLine: [0.78, 0.72, 0.62],
-    chunkColors: null,
+    theme: GRAVEL,
+    shape: rectShape('Driveway Lane', 3.2, 3.6, 2.8, 30),
   },
   {
-    id: 2,
-    name: 'Old Barn Deck',
-    dirtyTexUrl: () => import('../assets/textures/old-barn/weathered_brown_planks_diff_4k.jpg?url').then(m => m.default),
-    tileScale: 8.0,
-    dirtyLift: 0.75,
-    dirtyTintBase: [0.60, 0.45, 0.32],
-    dirtyTintLine: [0.74, 0.58, 0.42],
-    chunkColors: null,
+    // The plank texture reads as the wall of a house seen face-on. A true
+    // vertical wall needs a camera/plane orientation pass — future work.
+    name: 'House Siding',
+    theme: WOOD_SIDING,
+    shape: rectShape('Siding Panel', 7.2, 3.6, 2.8, 40),
+  },
+  {
+    name: 'Open Yard',
+    theme: CONCRETE,
+    shape: OPEN_FIELD_SHAPE,
   },
 ];
 
+function levelAt(wave) {
+  return LEVELS[(wave - 1) % LEVELS.length];
+}
+
+// Theme payload for surface/dirt theming, carrying the level's display name.
 export function levelForWave(wave) {
-  return LEVEL_THEMES[(wave - 1) % LEVEL_THEMES.length];
+  const level = levelAt(wave);
+  return { ...level.theme, name: level.name };
 }
 
 export function nextLevelForWave(wave) {
   return levelForWave(wave + 1);
 }
 
-// ── Level shapes ──────────────────────────────────────────────────────────
-// Each sample() returns [u, v] in the same surface-local coordinate space
-// dirtSystem.spawn() already uses, for WHERE dirt chunks spawn. Each `region`
-// is the same geometry expressed as plain params surface.js turns into shader
-// uniforms, so the boundary is actually visible on the ground (not just
-// implied by chunk placement) — see surface.js's setRegion()/regionSDF().
-//
-// Order matters: shapeForWave() cycles through this array in order, so
-// index 0 is what brand-new players see first. Full Field (the whole
-// pannable ±40/±30 area, unbounded) is deliberately LAST — it requires
-// panning to fully explore and clear, which is confusing before a player
-// has learned the ropes. Starter Patch (small, bounded, quick to clear)
-// goes first instead, for onboarding.
-export const LEVEL_SHAPES = [
-  {
-    id: 0,
-    name: 'Starter Patch',
-    region: { type: 'ellipse', rx: VISIBLE_HALF_W * 0.45, ry: VISIBLE_HALF_H * 0.45 },
-    // Wave-indexed piece counts (80-120+) badly overcrowd this small an area —
-    // cap it so a brand-new player gets a handful of clearly readable,
-    // individually-clickable targets instead of a crammed overlapping pile.
-    maxPieces: 16,
-    sample: () => {
-      const rx = VISIBLE_HALF_W * 0.45, ry = VISIBLE_HALF_H * 0.45;
-      const theta = randFloat(0, Math.PI * 2);
-      const r = Math.sqrt(Math.random());
-      return [r * rx * Math.cos(theta), r * ry * Math.sin(theta)];
-    },
-  },
-  {
-    id: 1,
-    name: 'Border Frame',
-    region: {
-      type: 'ring',
-      rxOuter: VISIBLE_HALF_W * 1.05, ryOuter: VISIBLE_HALF_H * 1.05,
-      rxInner: VISIBLE_HALF_W * 0.5, ryInner: VISIBLE_HALF_H * 0.5,
-    },
-    sample: () => {
-      const rxOuter = VISIBLE_HALF_W * 1.05, ryOuter = VISIBLE_HALF_H * 1.05;
-      const rxInner = VISIBLE_HALF_W * 0.5, ryInner = VISIBLE_HALF_H * 0.5;
-      const theta = randFloat(0, Math.PI * 2);
-      const t = Math.sqrt(randFloat(
-        (rxInner / rxOuter) * (rxInner / rxOuter),
-        1
-      ));
-      return [t * rxOuter * Math.cos(theta), t * ryOuter * Math.sin(theta)];
-    },
-  },
-  {
-    id: 2,
-    name: 'Diagonal Path',
-    region: (() => {
-      const dirNorm = Math.hypot(VISIBLE_HALF_W, VISIBLE_HALF_H);
-      return { type: 'band', perpX: -VISIBLE_HALF_H / dirNorm, perpY: VISIBLE_HALF_W / dirNorm, halfWidth: 2.5 };
-    })(),
-    sample: () => {
-      // Band centered on the diagonal from (-W,-H) to (W,H) at visible scale.
-      const dirX = VISIBLE_HALF_W, dirY = VISIBLE_HALF_H;
-      const dirNorm = Math.hypot(dirX, dirY);
-      const ux = dirX / dirNorm, uy = dirY / dirNorm;
-      const perpX = -uy, perpY = ux; // true unit perpendicular to the diagonal
-
-      // Inset t's range so the perpendicular offset near the ends can't push
-      // samples past the field bounds.
-      const bandHalfWidth = 2.5;
-      const insetT = 1 - bandHalfWidth / dirNorm;
-      const t = randFloat(-insetT, insetT); // position along the diagonal
-      const perp = randFloat(-bandHalfWidth, bandHalfWidth);
-      const ax = t * dirX, ay = t * dirY;
-      const x = ax + perpX * perp, y = ay + perpY * perp;
-      return [
-        Math.max(-VISIBLE_HALF_W, Math.min(VISIBLE_HALF_W, x)),
-        Math.max(-VISIBLE_HALF_H, Math.min(VISIBLE_HALF_H, y)),
-      ];
-    },
-  },
-  {
-    id: 3,
-    name: 'Four Corners',
-    region: {
-      type: 'corners',
-      cornerW: VISIBLE_HALF_W * 0.55, cornerH: VISIBLE_HALF_H * 0.55,
-      marginX: VISIBLE_HALF_W - (VISIBLE_HALF_W * 0.55) * 0.5,
-      marginY: VISIBLE_HALF_H - (VISIBLE_HALF_H * 0.55) * 0.5,
-    },
-    sample: () => {
-      const cornerW = VISIBLE_HALF_W * 0.55, cornerH = VISIBLE_HALF_H * 0.55;
-      const signX = Math.random() < 0.5 ? -1 : 1;
-      const signY = Math.random() < 0.5 ? -1 : 1;
-      const ox = signX * (VISIBLE_HALF_W - cornerW * 0.5);
-      const oy = signY * (VISIBLE_HALF_H - cornerH * 0.5);
-      return [ox + randFloat(-cornerW / 2, cornerW / 2), oy + randFloat(-cornerH / 2, cornerH / 2)];
-    },
-  },
-  {
-    id: 4,
-    name: 'Center Patch',
-    region: { type: 'ellipse', rx: VISIBLE_HALF_W * 0.85, ry: VISIBLE_HALF_H * 0.85 },
-    sample: () => {
-      const rx = VISIBLE_HALF_W * 0.85, ry = VISIBLE_HALF_H * 0.85;
-      const theta = randFloat(0, Math.PI * 2);
-      const r = Math.sqrt(Math.random());
-      return [r * rx * Math.cos(theta), r * ry * Math.sin(theta)];
-    },
-  },
-  {
-    id: 5,
-    name: 'Full Field',
-    region: { type: 'full' },
-    sample: () => [randFloat(-FIELD_HALF_W, FIELD_HALF_W), randFloat(-FIELD_HALF_H, FIELD_HALF_H)],
-  },
-];
-
 export function shapeForWave(wave) {
-  const idx = Math.floor((wave - 1) / LEVEL_THEMES.length) % LEVEL_SHAPES.length;
-  return LEVEL_SHAPES[idx];
+  return levelAt(wave).shape;
 }
 
 // JS-side mirror of surface.js's regionSDF()/GLSL region test, so
-// dirtSystem.js's pan-triggered chunk streaming (revealChunks) can also
-// respect the region boundary instead of only the initial spawn() call.
+// dirtSystem.js's pan-triggered chunk streaming (revealChunks) and
+// surface.js's completion sampling agree with the rendered boundary.
 export function regionContains(region, x, y) {
   switch (region.type) {
     case 'ellipse': {
-      const nx = x / region.rx, ny = y / region.ry;
+      const nx = (x - (region.cx || 0)) / region.rx;
+      const ny = (y - (region.cy || 0)) / region.ry;
       return nx * nx + ny * ny <= 1;
     }
+    case 'rect':
+      return Math.abs(x - (region.cx || 0)) <= region.halfW
+        && Math.abs(y - (region.cy || 0)) <= region.halfH;
     case 'ring': {
       const outer = (x / region.rxOuter) ** 2 + (y / region.ryOuter) ** 2;
       const inner = (x / region.rxInner) ** 2 + (y / region.ryInner) ** 2;

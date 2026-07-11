@@ -149,7 +149,7 @@ export function createSurface(scene) {
       cleanTintLine:    { value: new THREE.Vector3(0.72, 0.82, 0.86) },
       outsideTint:      { value: new THREE.Vector3(0.55, 0.72, 0.42) },
       // Level-shape play region: 0=full field (no boundary), 1=ellipse,
-      // 2=ring, 3=band, 4=corners. Params packed per-type — see regionSDF().
+      // 2=ring, 3=band, 4=corners, 5=rect. Params packed per-type — see regionSDF().
       regionType:       { value: 0.0 },
       regionParams:     { value: new THREE.Vector4(0, 0, 0, 0) },
       // Kept below the bloom pass's luminance threshold (~0.82) so the line
@@ -200,8 +200,8 @@ export function createSurface(scene) {
         if (regionType < 0.5) {
           return -1.0; // full field: always inside, no boundary
         } else if (regionType < 1.5) {
-          // ellipse: params = (rx, ry, _, _)
-          vec2 n = p / regionParams.xy;
+          // ellipse: params = (rx, ry, cx, cy)
+          vec2 n = (p - regionParams.zw) / regionParams.xy;
           return length(n) - 1.0;
         } else if (regionType < 2.5) {
           // ring: params = (rxOuter, ryOuter, rxInner, ryInner)
@@ -211,11 +211,15 @@ export function createSurface(scene) {
         } else if (regionType < 3.5) {
           // band: params = (perpX, perpY, halfWidth, _)
           return abs(dot(p, regionParams.xy)) - regionParams.z;
-        } else {
+        } else if (regionType < 4.5) {
           // corners: params = (cornerW, cornerH, marginX, marginY)
           vec2 q = abs(p) - vec2(regionParams.z, regionParams.w);
           vec2 d2 = abs(q) - vec2(regionParams.x, regionParams.y) * 0.5;
           return max(d2.x, d2.y);
+        } else {
+          // rect: params = (halfW, halfH, cx, cy) — sidewalks, driveways, siding
+          vec2 d = abs(p - regionParams.zw) - regionParams.xy;
+          return max(d.x, d.y);
         }
       }
 
@@ -367,16 +371,19 @@ export function createSurface(scene) {
       }
     },
 
-    // region: a LEVEL_SHAPES entry's `region` descriptor (see levels.js).
+    // region: a level shape's `region` descriptor (see levels.js).
     // Renders the play-region boundary directly on the surface so the zone
     // is actually visible, not just implied by where dirt chunks spawn.
     setRegion(region) {
       const u = material.uniforms;
-      const typeIndex = { full: 0, ellipse: 1, ring: 2, band: 3, corners: 4 }[region.type] ?? 0;
+      const typeIndex = { full: 0, ellipse: 1, ring: 2, band: 3, corners: 4, rect: 5 }[region.type] ?? 0;
       u.regionType.value = typeIndex;
       switch (region.type) {
         case 'ellipse':
-          u.regionParams.value.set(region.rx, region.ry, 0, 0);
+          u.regionParams.value.set(region.rx, region.ry, region.cx || 0, region.cy || 0);
+          break;
+        case 'rect':
+          u.regionParams.value.set(region.halfW, region.halfH, region.cx || 0, region.cy || 0);
           break;
         case 'ring':
           u.regionParams.value.set(region.rxOuter, region.ryOuter, region.rxInner, region.ryInner);
