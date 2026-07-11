@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import plasterUrl from '../assets/textures/rough_plaster_brick_04_diff_4k.jpg?url';
 import rustyUrl   from '../assets/textures/rusty_metal_02_diff_4k.jpg?url';
-import { regionContains } from './levels.js';
+import { createSeededRng, regionContains } from './levels.js';
 
 const _tLoader = new THREE.TextureLoader();
 function _loadTex(url) {
@@ -49,17 +49,27 @@ const RESIST_FLUTTER_DECAY = 5.0;
 const RESIST_LIFT_DECAY = 4.2;
 const RESIST_FLASH_DECAY = 22.0;
 
-function pickSizeClass(wave) {
+function randomRange(rng, min, max) {
+  return min + (max - min) * rng();
+}
+
+function pickSizeClass(wave, rng) {
   // Later waves skew toward smalls (more sweeping needed)
   const smallWeight = Math.min(0.70, 0.45 + wave * 0.025);
-  const r = Math.random();
+  const r = rng();
   if (r < smallWeight) return SIZE_CLASSES[0];
   if (r < smallWeight + 0.25) return SIZE_CLASSES[1];
   return SIZE_CLASSES[2];
 }
 
-function makeGeometry(size) {
-  switch (Math.floor(Math.random() * 4)) {
+const GEOMETRY_RADIUS_FACTORS = [Math.sqrt(3) / 2, 0.5, 0.5, 0.55];
+
+function pickGeometryKind(rng) {
+  return Math.floor(rng() * 4);
+}
+
+function makeGeometry(size, kind) {
+  switch (kind) {
     case 0: return new THREE.BoxGeometry(size, size, size);
     case 1: return new THREE.SphereGeometry(size * 0.5, 12, 10);
     case 2: return new THREE.DodecahedronGeometry(size * 0.5, 0);
@@ -108,6 +118,11 @@ export class DirtSystem {
     this._spawnSample = null; // null = use default full-field uniform spawn
     this._region = null; // null = no constraint (revealChunks can spawn anywhere)
     this._maxPieces = null; // null = keep the wave-indexed count as-is
+    this._targetPieces = null;
+    this._debrisTuning = null;
+    this._streamChunks = false;
+    this._debrisSeed = 1;
+    this._rng = createSeededRng(1);
 
     // Shared reaction scratch keeps the held-spray path allocation-free.
     this._reactionTangent = new THREE.Vector3();
@@ -127,11 +142,17 @@ export class DirtSystem {
   // shape: a LEVEL_SHAPES entry (see levels.js), or null for default full-field.
   setShape(shape) {
     this._spawnSample = shape && shape.sample ? shape.sample : null;
-    this._region = shape && shape.region && shape.region.type !== 'full' ? shape.region : null;
+    this._region = shape?.region || null;
     this._maxPieces = shape && shape.maxPieces ? shape.maxPieces : null;
+    this._targetPieces = shape?.targetPieces ?? null;
+    this._debrisTuning = shape?.debris ?? null;
+    this._streamChunks = !!shape?.streamChunks;
+    this._debrisSeed = shape?.debris?.seed ?? 1;
+    this._rng = createSeededRng(this._debrisSeed);
   }
 
   spawn() {
+    this._rng = createSeededRng(this._debrisSeed);
     for (const m of this._objects) {
       this._group.remove(m);
       disposeMeshTree(m);
@@ -141,14 +162,15 @@ export class DirtSystem {
     this._seeded.clear();
     this._chunkMeshes.clear();
 
-    // More pieces each wave, up to 120
+    // Generated levels provide a deterministic target count. The wave formula
+    // remains as a fallback for hand-authored debug shapes.
     const base = Math.min(120, 80 + (this._wave - 1) * 6);
-    let count = base + Math.floor(Math.random() * 16);
+    let count = this._targetPieces ?? (base + Math.floor(this._rng() * 16));
     if (this._maxPieces) count = Math.min(count, this._maxPieces);
     for (let i = 0; i < count; i++) {
       const [u, v] = this._spawnSample
-        ? this._spawnSample()
-        : [THREE.MathUtils.randFloat(-40, 40), THREE.MathUtils.randFloat(-30, 30)];
+        ? this._spawnSample(this._rng)
+        : [randomRange(this._rng, -40, 40), randomRange(this._rng, -30, 30)];
       this._spawnOne(u, v);
     }
     return this._objects.length;
@@ -165,12 +187,14 @@ export class DirtSystem {
       incomingDirection = null,
       impactPoint = null,
       pressure = 1,
+      armorDamage = 1,
     } = options;
 
     if (!this._hitPoints.has(mesh)) return 'destroyed';
 
     const hp = this._hitPoints.get(mesh);
-    if (forceDestroy || hp <= 1) {
+    const damage = Math.max(1, Math.floor(armorDamage));
+    if (forceDestroy || hp <= damage) {
       this._hitPoints.delete(mesh);
 
       if (mesh.userData.isCluster) {
@@ -188,7 +212,7 @@ export class DirtSystem {
       return { type: 'destroyed' };
     }
 
-    const hpLeft = hp - 1;
+    const hpLeft = hp - damage;
     this._hitPoints.set(mesh, hpLeft);
 
     this._kickResistantPiece(mesh, incomingDirection, impactPoint, pressure);
@@ -260,21 +284,46 @@ export class DirtSystem {
     mesh.material.emissiveIntensity = 3.0;
   }
 
-  _spawnOne(u, v, chunkKey = null) {
-    const sizeClass = pickSizeClass(this._wave);
-    const size = THREE.MathUtils.randFloat(sizeClass.min, sizeClass.max);
+  _regionHasClearance(u, v, radius) {
+    if (!this._region) return true;
+    if (!regionContains(this._region, u, v)) return false;
+    const probes = 12;
+    for (let i = 0; i < probes; i++) {
+      const angle = i / probes * Math.PI * 2;
+      if (!regionContains(
+        this._region,
+        u + Math.cos(angle) * radius,
+        v + Math.sin(angle) * radius,
+      )) return false;
+    }
+    return true;
+  }
 
-    const roll = Math.random();
-    // Gold chance rises with wave (caps at 8%)
-    const goldChance = Math.min(0.08, 0.01 + this._wave * 0.007);
-    // Armored chance rises with wave (caps at 25%)
-    const armorChance = Math.min(0.25, this._wave * 0.04);
-    // Cluster chance rises with wave (caps at 12%)
-    const clusterChance = Math.min(0.12, this._wave * 0.015);
+  _findSpawnWithClearance(u, v, radius, attempts = 24) {
+    if (this._regionHasClearance(u, v, radius)) return [u, v];
+    if (!this._spawnSample) return null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const [candidateU, candidateV] = this._spawnSample(this._rng);
+      if (this._regionHasClearance(candidateU, candidateV, radius)) {
+        return [candidateU, candidateV];
+      }
+    }
+    return null;
+  }
+
+  _spawnOne(u, v, chunkKey = null) {
+    let sizeClass = pickSizeClass(this._wave, this._rng);
+    let size = randomRange(this._rng, sizeClass.min, sizeClass.max);
+    const roll = this._rng();
+    const goldChance = this._debrisTuning?.goldChance
+      ?? Math.min(0.08, 0.01 + this._wave * 0.007);
+    const armorChance = this._debrisTuning?.armorChance
+      ?? Math.min(0.25, this._wave * 0.04);
+    const clusterChance = this._debrisTuning?.clusterChance
+      ?? Math.min(0.12, this._wave * 0.015);
 
     let colorHex, isGold = false, isArmored = false, isCluster = false;
     let emissive = 0.28;
-    let hitsRequired = 1;
 
     if (roll < goldChance) {
       isGold = true;
@@ -288,17 +337,48 @@ export class DirtSystem {
       isArmored = true;
       colorHex = 0x7ea0a8;  // blue-gray steel, distinct from earthy normals
       emissive = 0.12;
-      hitsRequired = sizeClass === SIZE_CLASSES[2] ? 3 : 2;
     } else {
       const palette = this._chunkColors ?? COLORS;
-      colorHex = palette[Math.floor(Math.random() * palette.length)];
+      colorHex = palette[Math.floor(this._rng() * palette.length)];
     }
+
+    const geometryKind = pickGeometryKind(this._rng);
+    const shellGeometryKind = isArmored ? pickGeometryKind(this._rng) : null;
+    const footprintFactor = Math.max(
+      GEOMETRY_RADIUS_FACTORS[geometryKind],
+      isArmored ? GEOMETRY_RADIUS_FACTORS[shellGeometryKind] * 1.18 : 0,
+    );
+    let fitted = this._findSpawnWithClearance(u, v, size * footprintFactor);
+
+    // Narrow late-game corridors cannot honestly hold the largest chunks.
+    // Fall through the authored size classes until the actual geometry (and
+    // armor shell, when present) fits wholly inside the canonical mask.
+    if (!fitted && sizeClass === SIZE_CLASSES[2]) {
+      sizeClass = SIZE_CLASSES[1];
+      size = randomRange(this._rng, sizeClass.min, sizeClass.max);
+      fitted = this._findSpawnWithClearance(u, v, size * footprintFactor);
+    }
+    if (!fitted) {
+      sizeClass = SIZE_CLASSES[0];
+      size = randomRange(this._rng, sizeClass.min, sizeClass.max);
+      fitted = this._findSpawnWithClearance(u, v, size * footprintFactor, 40);
+    }
+    if (!fitted) {
+      size = 0.18;
+      fitted = this._findSpawnWithClearance(u, v, size * footprintFactor, 80);
+    }
+    if (fitted) [u, v] = fitted;
+    else size = 0.08;
+
+    const hitsRequired = isArmored
+      ? (sizeClass === SIZE_CLASSES[2] ? 3 : 2) + (this._debrisTuning?.armorHpBonus || 0)
+      : 1;
 
     // Texture: armored → rusty metal, gold → none (shiny clean), others → plaster
     const texMap = isArmored ? rustyTex : (isGold ? null : plasterTex);
 
-    const mesh = new THREE.Mesh(makeGeometry(size), _makeMaterial(colorHex, emissive, texMap));
-    mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    const mesh = new THREE.Mesh(makeGeometry(size, geometryKind), _makeMaterial(colorHex, emissive, texMap));
+    mesh.rotation.set(this._rng() * Math.PI, this._rng() * Math.PI, this._rng() * Math.PI);
 
     const pos = new THREE.Vector3(u, v, 0);
     pos.applyQuaternion(this.surface.quaternion);
@@ -325,7 +405,7 @@ export class DirtSystem {
     // Armored extras — set AFTER userData so the assignments aren't overwritten
     if (isArmored) {
       const shell = new THREE.Mesh(
-        makeGeometry(size * 1.18),
+        makeGeometry(size * 1.18, shellGeometryKind),
         new THREE.MeshStandardMaterial({ color: 0xaabbcc, wireframe: true, transparent: true, opacity: 0.38 })
       );
       mesh.add(shell);
@@ -342,13 +422,15 @@ export class DirtSystem {
         flutterAmplitude: 0,
         liftAmplitude: 0,
         elapsed: 0,
-        phase: Math.random() * Math.PI * 2,
+        phase: this._rng() * Math.PI * 2,
         flash: 0,
         pressure: 1,
       };
     }
 
-    if (hitsRequired > 1) this._hitPoints.set(mesh, hitsRequired);
+    // Clusters use the same hit-point path so their one-hit split result is
+    // reachable instead of being mistaken for an ordinary untracked piece.
+    if (hitsRequired > 1 || isCluster) this._hitPoints.set(mesh, hitsRequired);
 
     this._group.add(mesh);
     this._objects.push(mesh);
@@ -362,11 +444,11 @@ export class DirtSystem {
   }
 
   _spawnSmallAt(worldPos, chunkKey = null) {
-    const size = THREE.MathUtils.randFloat(0.3, 0.55);
+    let size = randomRange(this._rng, 0.3, 0.55);
     const smallPalette = this._chunkColors ?? COLORS;
-    const colorHex = smallPalette[Math.floor(Math.random() * smallPalette.length)];
-    const mesh = new THREE.Mesh(makeGeometry(size), _makeMaterial(colorHex, 0.22, plasterTex));
-    mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    const colorHex = smallPalette[Math.floor(this._rng() * smallPalette.length)];
+    const geometryKind = pickGeometryKind(this._rng);
+    const footprintFactor = GEOMETRY_RADIUS_FACTORS[geometryKind];
 
     // Convert the panned world position back to the surface's persistent local
     // coordinates, then keep every split child inside the clearable region.
@@ -374,21 +456,30 @@ export class DirtSystem {
     const splitOrigin = this.surface.worldToLocal(logicalWorldPos);
     let u = splitOrigin.x;
     let v = splitOrigin.y;
-    let foundInside = !this._region || regionContains(this._region, u, v);
+    let foundInside = this._regionHasClearance(u, v, size * footprintFactor);
     for (let attempt = 0; attempt < 12; attempt++) {
-      const candidateU = splitOrigin.x + (Math.random() - 0.5) * 1.2;
-      const candidateV = splitOrigin.y + (Math.random() - 0.5) * 0.8;
-      if (this._region && !regionContains(this._region, candidateU, candidateV)) continue;
+      const candidateU = splitOrigin.x + (this._rng() - 0.5) * 1.2;
+      const candidateV = splitOrigin.y + (this._rng() - 0.5) * 0.8;
+      if (!this._regionHasClearance(candidateU, candidateV, size * footprintFactor)) continue;
       u = candidateU;
       v = candidateV;
       foundInside = true;
       break;
     }
+    if (!foundInside && this._region && regionContains(this._region, splitOrigin.x, splitOrigin.y)) {
+      // Preserve a split at a tight bend with a tiny fragment rather than
+      // placing a normal-sized child across the authored boundary.
+      size = 0.18;
+      u = splitOrigin.x;
+      v = splitOrigin.y;
+      foundInside = true;
+    }
     if (!foundInside) {
-      mesh.geometry.dispose();
-      mesh.material.dispose();
       return null;
     }
+
+    const mesh = new THREE.Mesh(makeGeometry(size, geometryKind), _makeMaterial(colorHex, 0.22, plasterTex));
+    mesh.rotation.set(this._rng() * Math.PI, this._rng() * Math.PI, this._rng() * Math.PI);
 
     const pos = new THREE.Vector3(u, v, 0);
     pos.applyQuaternion(this.surface.quaternion);
@@ -415,6 +506,7 @@ export class DirtSystem {
   }
 
   revealChunks(panX, panY) {
+    if (!this._streamChunks) return;
     const cx0 = Math.floor((panX - VIEW_HX) / CHUNK);
     const cx1 = Math.ceil( (panX + VIEW_HX) / CHUNK);
     const cy0 = Math.floor((panY - VIEW_HY) / CHUNK);
@@ -440,8 +532,8 @@ export class DirtSystem {
         let attempts = 0;
         while (spawned < density && attempts < density * 4) {
           attempts++;
-          const x = cx * CHUNK + THREE.MathUtils.randFloat(0.5, CHUNK - 0.5);
-          const y = cy * CHUNK + THREE.MathUtils.randFloat(0.5, CHUNK - 0.5);
+          const x = cx * CHUNK + randomRange(this._rng, 0.5, CHUNK - 0.5);
+          const y = cy * CHUNK + randomRange(this._rng, 0.5, CHUNK - 0.5);
           if (this._region && !regionContains(this._region, x, y)) continue;
           this._spawnOne(x, y, key);
           spawned++;

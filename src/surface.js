@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import concreteUrl    from '../assets/textures/concrete_floor_02_diff_4k.jpg?url';
 import polystyreneUrl from '../assets/textures/polystyrene_diff_4k.jpg?url';
 import grassUrl       from '../assets/textures/grass/forest_leaves_02_diffuse_4k.jpg?url';
-import { regionContains, FIELD_HALF_W, FIELD_HALF_H } from './levels.js';
+import {
+  regionContains,
+  REGION_MASK_W,
+  REGION_MASK_H,
+  REGION_WORLD_W,
+  REGION_WORLD_H,
+} from './levels.js';
 
 // Mask covers surface-local coords: X ∈ [-80, 80], Y ∈ [-60, 60]
 const MASK_SIZE = 1024;
-const MASK_W    = 160; // total local units wide
-const MASK_H    = 120; // total local units tall
+const MASK_W    = REGION_WORLD_W;
+const MASK_H    = REGION_WORLD_H;
 
 // Completion tracking samples the clean mask on a coarse grid instead of all
 // ~1M texels: one probe every CLEAN_SAMPLE_STRIDE texels in each direction is
@@ -35,22 +41,31 @@ export function createSurface(scene) {
   const polystyreneTex = loadSurfaceTex(polystyreneUrl);
   const grassTex       = loadSurfaceTex(grassUrl);
 
-  // Dirty themes are loaded ahead of the wave transition, then swapped only
-  // after decoding succeeds. This prevents a one-frame placeholder flash and
-  // makes rapid/stale theme requests harmless.
-  const dirtyTextureCache = new Map();
-  dirtyTextureCache.set(concreteUrl, {
+  // Dirty grime and clean substrate are separate asset roles. Current + next
+  // pairs stay resident; older 4K textures are released to bound GPU memory.
+  const surfaceTextureCache = new Map();
+  surfaceTextureCache.set(concreteUrl, {
     texture: concreteTex,
     promise: Promise.resolve(concreteTex),
   });
-  let currentDirtyUrl = concreteUrl;
-  let preloadedDirtyUrl = null;
-  let preloadedThemeId = null;
-  let requestedDirtyUrl = null;
+  surfaceTextureCache.set(polystyreneUrl, {
+    texture: polystyreneTex,
+    promise: Promise.resolve(polystyreneTex),
+  });
+  let currentThemeUrls = { dirty: concreteUrl, clean: polystyreneUrl };
+  let currentThemeInfo = {
+    themeId: 'initial',
+    dirtyAssetKey: 'concrete-grime',
+    cleanAssetKey: 'white-polystyrene',
+  };
+  let preloadedTheme = null;
+  let pendingPreloadUrls = new Set();
+  let requestedThemeUrls = new Set();
+  let preloadRequestId = 0;
   let requestedThemeId = 0;
 
-  function getDirtyTexture(url) {
-    const cached = dirtyTextureCache.get(url);
+  function getSurfaceTexture(url) {
+    const cached = surfaceTextureCache.get(url);
     if (cached) return cached.promise;
 
     const entry = { texture: null, promise: null };
@@ -64,23 +79,36 @@ export function createSurface(scene) {
         undefined,
         (error) => {
           texture.dispose();
-          dirtyTextureCache.delete(url);
+          surfaceTextureCache.delete(url);
           reject(error);
         },
       ));
     });
-    dirtyTextureCache.set(url, entry);
+    surfaceTextureCache.set(url, entry);
     return entry.promise;
   }
 
-  function releaseDirtyTexture(url) {
-    if (!url || url === currentDirtyUrl || url === preloadedDirtyUrl || url === requestedDirtyUrl) return;
-    const entry = dirtyTextureCache.get(url);
-    if (!entry) return;
-    dirtyTextureCache.delete(url);
-    // Theme transitions are preloaded before release, so this is normally a
-    // decoded texture. If it is still pending, dispose it as soon as it lands.
-    entry.promise.then((texture) => texture.dispose()).catch(() => {});
+  function releaseUnprotectedTextures() {
+    const protectedUrls = new Set([
+      currentThemeUrls.dirty,
+      currentThemeUrls.clean,
+      ...pendingPreloadUrls,
+      ...requestedThemeUrls,
+    ]);
+    if (preloadedTheme) {
+      protectedUrls.add(preloadedTheme.dirtyUrl);
+      protectedUrls.add(preloadedTheme.cleanUrl);
+    }
+    for (const [url, entry] of surfaceTextureCache) {
+      if (protectedUrls.has(url)) continue;
+      surfaceTextureCache.delete(url);
+      entry.promise.then((texture) => texture.dispose()).catch(() => {});
+    }
+  }
+
+  function resolveThemeUrls(theme) {
+    return Promise.all([theme.dirtyTexUrl(), theme.cleanTexUrl()])
+      .then(([dirtyUrl, cleanUrl]) => ({ dirtyUrl, cleanUrl }));
   }
 
   // Clean-mask DataTexture: R channel = 0 dirty, 255 clean
@@ -89,6 +117,21 @@ export function createSurface(scene) {
   maskTexture.magFilter = THREE.LinearFilter;
   maskTexture.minFilter = THREE.LinearFilter;
   maskTexture.needsUpdate = true;
+
+  // Canonical playable-region mask supplied by levels.js. Rendering,
+  // completion, debris placement, and boundary classification all read the
+  // same raster instead of maintaining separate analytic shape definitions.
+  const regionData = new Uint8Array(REGION_MASK_W * REGION_MASK_H);
+  const regionTexture = new THREE.DataTexture(
+    regionData,
+    REGION_MASK_W,
+    REGION_MASK_H,
+    THREE.RedFormat,
+  );
+  regionTexture.magFilter = THREE.LinearFilter;
+  regionTexture.minFilter = THREE.LinearFilter;
+  regionTexture.generateMipmaps = false;
+  regionTexture.needsUpdate = true;
 
   // Stamp fills continuously every frame (fluid, no gaps in the trail as the
   // cursor moves) but a weak jet fills slowly, so it takes real dwell time to
@@ -104,26 +147,71 @@ export function createSurface(scene) {
   // play region, rebuilt on setRegion(). cleanFraction() only rescans when the
   // mask has actually changed since the last query (stamp/reset set the flag).
   let cleanSampleIndices = new Uint32Array(0);
+  let cleanSampleSectors = new Uint8Array(0);
+  let cleanSectorTotals = new Uint32Array(9);
   let cleanFractionCache = 0;
+  let cleanMinSectorCache = 0;
   let cleanSamplesDirty = false;
+  const cleanStatusCache = { global: 0, minSector: 0 };
+  let currentRegionInfo = null;
 
   function rebuildCleanSamples(region) {
     const indices = [];
+    const sectors = [];
+    const sectorTotals = new Uint32Array(9);
+    const bounds = region.bounds;
+    const spanX = Math.max(0.001, bounds.maxX - bounds.minX);
+    const spanY = Math.max(0.001, bounds.maxY - bounds.minY);
     for (let py = 0; py < MASK_SIZE; py += CLEAN_SAMPLE_STRIDE) {
       const ly = (py + 0.5) / MASK_SIZE * MASK_H - MASK_H / 2;
       for (let px = 0; px < MASK_SIZE; px += CLEAN_SAMPLE_STRIDE) {
         const lx = (px + 0.5) / MASK_SIZE * MASK_W - MASK_W / 2;
-        // 'full' has no boundary, but the playable job is still the dirt
-        // field — not the entire (mostly unreachable) mask plane.
-        const inside = region.type === 'full'
-          ? Math.abs(lx) <= FIELD_HALF_W && Math.abs(ly) <= FIELD_HALF_H
-          : regionContains(region, lx, ly);
-        if (inside) indices.push(py * MASK_SIZE + px);
+        if (!regionContains(region, lx, ly)) continue;
+        indices.push(py * MASK_SIZE + px);
+        const sectorX = Math.max(0, Math.min(2, Math.floor((lx - bounds.minX) / spanX * 3)));
+        const sectorY = Math.max(0, Math.min(2, Math.floor((ly - bounds.minY) / spanY * 3)));
+        const sector = sectorY * 3 + sectorX;
+        sectors.push(sector);
+        sectorTotals[sector]++;
       }
     }
     cleanSampleIndices = Uint32Array.from(indices);
+    cleanSampleSectors = Uint8Array.from(sectors);
+    cleanSectorTotals = sectorTotals;
     cleanFractionCache = 0;
+    cleanMinSectorCache = 0;
+    cleanStatusCache.global = 0;
+    cleanStatusCache.minSector = 0;
     cleanSamplesDirty = true;
+  }
+
+  function refreshCleanStatus() {
+    if (!cleanSamplesDirty) return;
+    const total = cleanSampleIndices.length;
+    if (total === 0) {
+      cleanFractionCache = 0;
+      cleanMinSectorCache = 0;
+    } else {
+      let cleaned = 0;
+      const sectorCleaned = new Uint32Array(9);
+      for (let i = 0; i < total; i++) {
+        if (maskData[cleanSampleIndices[i]] < CLEAN_BYTE) continue;
+        cleaned++;
+        sectorCleaned[cleanSampleSectors[i]]++;
+      }
+      cleanFractionCache = cleaned / total;
+      cleanMinSectorCache = 1;
+      for (let sector = 0; sector < 9; sector++) {
+        if (cleanSectorTotals[sector] < 8) continue;
+        cleanMinSectorCache = Math.min(
+          cleanMinSectorCache,
+          sectorCleaned[sector] / cleanSectorTotals[sector],
+        );
+      }
+    }
+    cleanStatusCache.global = cleanFractionCache;
+    cleanStatusCache.minSector = cleanMinSectorCache;
+    cleanSamplesDirty = false;
   }
 
   const material = new THREE.ShaderMaterial({
@@ -133,6 +221,7 @@ export function createSurface(scene) {
       fogFar:       { value: 65.0 },
       panOffset:    { value: new THREE.Vector2(0, 0) },
       cleanMask:    { value: maskTexture },
+      regionMask:   { value: regionTexture },
       dirtySurface: { value: concreteTex },
       cleanSurface: { value: polystyreneTex },
       outsideSurface: { value: grassTex },
@@ -148,10 +237,6 @@ export function createSurface(scene) {
       cleanTintBase:    { value: new THREE.Vector3(0.82, 0.86, 0.88) },
       cleanTintLine:    { value: new THREE.Vector3(0.72, 0.82, 0.86) },
       outsideTint:      { value: new THREE.Vector3(0.55, 0.72, 0.42) },
-      // Level-shape play region: 0=full field (no boundary), 1=ellipse,
-      // 2=ring, 3=band, 4=corners, 5=rect. Params packed per-type — see regionSDF().
-      regionType:       { value: 0.0 },
-      regionParams:     { value: new THREE.Vector4(0, 0, 0, 0) },
       // Kept below the bloom pass's luminance threshold (~0.82) so the line
       // stays crisp instead of blowing out into a big soft halo.
       regionEdgeColor:  { value: new THREE.Vector3(0.95, 0.55, 0.08) },
@@ -174,6 +259,7 @@ export function createSurface(scene) {
       uniform float fogFar;
       uniform vec2  panOffset;
       uniform sampler2D cleanMask;
+      uniform sampler2D regionMask;
       uniform sampler2D dirtySurface;
       uniform sampler2D cleanSurface;
       uniform sampler2D outsideSurface;
@@ -188,40 +274,7 @@ export function createSurface(scene) {
       uniform vec3  cleanTintBase;
       uniform vec3  cleanTintLine;
       uniform vec3  outsideTint;
-      uniform float regionType;
-      uniform vec4  regionParams;
       uniform vec3  regionEdgeColor;
-
-      // Signed-distance-ish test for the level's play region: negative =
-      // inside (the objective area), positive = outside (already-clean
-      // scenery). Not a true SDF for every shape but accurate enough for a
-      // crisp boundary line via smoothstep.
-      float regionSDF(vec2 p) {
-        if (regionType < 0.5) {
-          return -1.0; // full field: always inside, no boundary
-        } else if (regionType < 1.5) {
-          // ellipse: params = (rx, ry, cx, cy)
-          vec2 n = (p - regionParams.zw) / regionParams.xy;
-          return length(n) - 1.0;
-        } else if (regionType < 2.5) {
-          // ring: params = (rxOuter, ryOuter, rxInner, ryInner)
-          float outer = length(p / regionParams.xy) - 1.0;
-          float inner = 1.0 - length(p / regionParams.zw);
-          return max(outer, inner);
-        } else if (regionType < 3.5) {
-          // band: params = (perpX, perpY, halfWidth, _)
-          return abs(dot(p, regionParams.xy)) - regionParams.z;
-        } else if (regionType < 4.5) {
-          // corners: params = (cornerW, cornerH, marginX, marginY)
-          vec2 q = abs(p) - vec2(regionParams.z, regionParams.w);
-          vec2 d2 = abs(q) - vec2(regionParams.x, regionParams.y) * 0.5;
-          return max(d2.x, d2.y);
-        } else {
-          // rect: params = (halfW, halfH, cx, cy) — sidewalks, driveways, siding
-          vec2 d = abs(p - regionParams.zw) - regionParams.xy;
-          return max(d.x, d.y);
-        }
-      }
 
       void main() {
         // surface-local coords scrolled by pan
@@ -273,14 +326,15 @@ export function createSurface(scene) {
 
         vec3 playableColor = mix(dirtyColor, cleanColor, clean);
 
-        // Grass owns the non-playable side of the same SDF used by level
-        // spawning. A dark contact seam plus warm trim keeps the boundary
-        // legible over either grass, grime, or fully cleaned polystyrene.
-        float sdf = regionSDF(local);
-        float aaWidth = max(fwidth(sdf), 0.0005);
-        float insideRegion = 1.0 - smoothstep(-aaWidth, aaWidth, sdf);
-        float edgeSeam = 1.0 - smoothstep(aaWidth * 1.2, aaWidth * 4.5, abs(sdf));
-        float edgeLine = 1.0 - smoothstep(0.0, aaWidth * 1.7, abs(sdf));
+        // Grass owns every zero in the canonical region mask. Linear sampling
+        // plus derivatives gives authored circles and arbitrary maze corridors
+        // the same crisp, antialiased contact seam.
+        float rawRegion = texture2D(regionMask, maskUV).r;
+        float aaWidth = max(fwidth(rawRegion), 0.015);
+        float insideRegion = smoothstep(0.5 - aaWidth, 0.5 + aaWidth, rawRegion);
+        float boundaryDistance = abs(rawRegion - 0.5);
+        float edgeSeam = 1.0 - smoothstep(0.02, 0.42 + aaWidth, boundaryDistance);
+        float edgeLine = 1.0 - smoothstep(0.0, 0.2 + aaWidth, boundaryDistance);
         vec3 color = mix(outsideColor, playableColor, insideRegion);
         color = mix(color, vec3(0.08, 0.10, 0.055), edgeSeam * 0.58);
         color = mix(color, regionEdgeColor, edgeLine * 0.88);
@@ -312,118 +366,118 @@ export function createSurface(scene) {
       material.uniforms.panOffset.value.set(x, y);
     },
 
-    // Fire-and-forget: warms the browser's HTTP/decode cache for the next
-    // dirty material. Grass and polystyrene remain resident across all waves.
+    // Fire-and-forget: decode the next grime/substrate pair before transition.
     preloadTheme(theme) {
-      theme.dirtyTexUrl().then((dirtyUrl) => {
-        if (dirtyUrl === currentDirtyUrl || dirtyUrl === preloadedDirtyUrl) return;
-        const previousPreload = preloadedDirtyUrl;
-        preloadedDirtyUrl = dirtyUrl;
-        preloadedThemeId = theme.id;
-        releaseDirtyTexture(previousPreload);
-        getDirtyTexture(dirtyUrl).catch((error) => {
-          if (preloadedDirtyUrl === dirtyUrl) {
-            preloadedDirtyUrl = null;
-            preloadedThemeId = null;
-          }
-          console.warn(`Unable to preload surface theme: ${dirtyUrl}`, error);
-        });
-      }).catch((error) => console.warn('Unable to resolve surface theme URL', error));
+      const requestId = ++preloadRequestId;
+      resolveThemeUrls(theme).then(async ({ dirtyUrl, cleanUrl }) => {
+        if (requestId !== preloadRequestId) return;
+        pendingPreloadUrls = new Set([dirtyUrl, cleanUrl]);
+        await Promise.all([getSurfaceTexture(dirtyUrl), getSurfaceTexture(cleanUrl)]);
+        if (requestId !== preloadRequestId) return;
+        preloadedTheme = {
+          id: theme.id,
+          dirtyUrl,
+          cleanUrl,
+          dirtyAssetKey: theme.dirtyAssetKey,
+          cleanAssetKey: theme.cleanAssetKey,
+        };
+        pendingPreloadUrls = new Set();
+        releaseUnprotectedTextures();
+      }).catch((error) => {
+        if (requestId === preloadRequestId) {
+          pendingPreloadUrls = new Set();
+          releaseUnprotectedTextures();
+        }
+        console.warn(`Unable to preload surface theme: ${theme.name}`, error);
+      });
     },
 
-    // theme: a LEVEL_THEMES entry (see levels.js). Only grime changes between
-    // levels; the grass outside and white polystyrene underneath stay stable.
+    // Dirty and clean textures swap atomically. Wood is therefore only ever a
+    // revealed substrate, never the removable grime layer.
     async setTheme(theme) {
       const requestId = ++requestedThemeId;
-      // Claim a matching preloaded texture synchronously, before the dynamic
-      // URL import yields and the following wave can replace the preload slot.
-      requestedDirtyUrl = preloadedThemeId === theme.id ? preloadedDirtyUrl : null;
       try {
-        const dirtyUrl = await theme.dirtyTexUrl();
+        const { dirtyUrl, cleanUrl } = await resolveThemeUrls(theme);
         if (requestId !== requestedThemeId) return;
-        requestedDirtyUrl = dirtyUrl;
-        const newDirty = await getDirtyTexture(dirtyUrl);
-        if (requestId !== requestedThemeId) {
-          if (dirtyUrl !== preloadedDirtyUrl) releaseDirtyTexture(dirtyUrl);
-          return;
-        }
+        requestedThemeUrls = new Set([dirtyUrl, cleanUrl]);
+        const [newDirty, newClean] = await Promise.all([
+          getSurfaceTexture(dirtyUrl),
+          getSurfaceTexture(cleanUrl),
+        ]);
+        if (requestId !== requestedThemeId) return;
 
         const u = material.uniforms;
-        const oldDirtyUrl = currentDirtyUrl;
-        currentDirtyUrl = dirtyUrl;
         u.dirtySurface.value = newDirty;
-        if (preloadedDirtyUrl === dirtyUrl) {
-          preloadedDirtyUrl = null;
-          preloadedThemeId = null;
-        }
-        requestedDirtyUrl = null;
-        releaseDirtyTexture(oldDirtyUrl);
-
-        u.tileScale.value = theme.tileScale;
+        u.cleanSurface.value = newClean;
+        u.tileScale.value = theme.dirtyTileScale;
+        u.cleanTileScale.value = theme.cleanTileScale;
         u.dirtyLift.value = theme.dirtyLift;
+        u.cleanLift.value = theme.cleanLift;
         u.dirtyTintBase.value.fromArray(theme.dirtyTintBase);
         u.dirtyTintLine.value.fromArray(theme.dirtyTintLine);
+        u.cleanTintBase.value.fromArray(theme.cleanTintBase);
+        u.cleanTintLine.value.fromArray(theme.cleanTintLine);
+
+        currentThemeUrls = { dirty: dirtyUrl, clean: cleanUrl };
+        currentThemeInfo = {
+          themeId: theme.themeId,
+          dirtyAssetKey: theme.dirtyAssetKey,
+          cleanAssetKey: theme.cleanAssetKey,
+        };
+        if (
+          preloadedTheme
+          && preloadedTheme.dirtyUrl === dirtyUrl
+          && preloadedTheme.cleanUrl === cleanUrl
+        ) {
+          preloadedTheme = null;
+        }
+        requestedThemeUrls = new Set();
+        releaseUnprotectedTextures();
       } catch (error) {
         if (requestId === requestedThemeId) {
-          requestedDirtyUrl = null;
+          requestedThemeUrls = new Set();
+          releaseUnprotectedTextures();
           console.warn(`Keeping the current surface after a theme load failed: ${theme.name}`, error);
         }
       }
     },
 
-    // region: a level shape's `region` descriptor (see levels.js).
-    // Renders the play-region boundary directly on the surface so the zone
-    // is actually visible, not just implied by where dirt chunks spawn.
+    // Upload the exact region raster generated for gameplay.
     setRegion(region) {
-      const u = material.uniforms;
-      const typeIndex = { full: 0, ellipse: 1, ring: 2, band: 3, corners: 4, rect: 5 }[region.type] ?? 0;
-      u.regionType.value = typeIndex;
-      switch (region.type) {
-        case 'ellipse':
-          u.regionParams.value.set(region.rx, region.ry, region.cx || 0, region.cy || 0);
-          break;
-        case 'rect':
-          u.regionParams.value.set(region.halfW, region.halfH, region.cx || 0, region.cy || 0);
-          break;
-        case 'ring':
-          u.regionParams.value.set(region.rxOuter, region.ryOuter, region.rxInner, region.ryInner);
-          break;
-        case 'band':
-          u.regionParams.value.set(region.perpX, region.perpY, region.halfWidth, 0);
-          break;
-        case 'corners':
-          u.regionParams.value.set(region.cornerW, region.cornerH, region.marginX, region.marginY);
-          break;
-        default:
-          u.regionParams.value.set(0, 0, 0, 0);
+      if (region.width !== REGION_MASK_W || region.height !== REGION_MASK_H) {
+        throw new Error(`Unsupported region mask ${region.width}×${region.height}`);
       }
+      regionData.set(region.data);
+      regionTexture.needsUpdate = true;
+      currentRegionInfo = {
+        signature: region.signature,
+        archetype: region.archetype,
+        playableArea: region.playableArea,
+        bounds: { ...region.bounds },
+      };
       rebuildCleanSamples(region);
     },
 
     // Fraction (0..1) of the play region that reads as visually clean — the
     // level-completion signal. Chunks are bonus targets; this is the job.
     cleanFraction() {
-      if (cleanSamplesDirty) {
-        const total = cleanSampleIndices.length;
-        if (total === 0) {
-          cleanFractionCache = 0;
-        } else {
-          let cleaned = 0;
-          for (let i = 0; i < total; i++) {
-            if (maskData[cleanSampleIndices[i]] >= CLEAN_BYTE) cleaned++;
-          }
-          cleanFractionCache = cleaned / total;
-        }
-        cleanSamplesDirty = false;
-      }
+      refreshCleanStatus();
       return cleanFractionCache;
     },
 
-    // tier: current NOZZLE_TIERS entry; powerJetActive: force near-instant full clean
-    setStampParams(tier, powerJetActive) {
+    cleanStatus() {
+      refreshCleanStatus();
+      return cleanStatusCache;
+    },
+
+    // Generated grime resistance rises slowly after the authored onboarding.
+    setStampParams(tier, powerJetActive, grimeResistance = 1) {
       stampHalfL_px = tier.stampHalfL_px;
       stampHalfH_px = tier.stampHalfH_px;
-      stampRate = powerJetActive ? POWER_JET_RATE : (tier.stampFraction * 255 / NOMINAL_PASS_TIME);
+      const resistance = Math.max(1, grimeResistance);
+      stampRate = powerJetActive
+        ? POWER_JET_RATE / Math.sqrt(resistance)
+        : (tier.stampFraction * 255 / NOMINAL_PASS_TIME) / resistance;
     },
 
     // worldHit: THREE.Vector3 from the surface plane raycaster hit
@@ -465,7 +519,38 @@ export function createSurface(scene) {
       maskData.fill(0);
       maskTexture.needsUpdate = true;
       cleanFractionCache = 0;
+      cleanMinSectorCache = 0;
+      cleanStatusCache.global = 0;
+      cleanStatusCache.minSector = 0;
       cleanSamplesDirty = false;
+    },
+
+    debugFillCleanMask(fraction = 1) {
+      const columns = Math.round(MASK_SIZE * THREE.MathUtils.clamp(fraction, 0, 1));
+      maskData.fill(0);
+      for (let py = 0; py < MASK_SIZE; py++) {
+        maskData.fill(255, py * MASK_SIZE, py * MASK_SIZE + columns);
+      }
+      maskTexture.needsUpdate = true;
+      cleanSamplesDirty = true;
+    },
+
+    debugInfo() {
+      return {
+        theme: { ...currentThemeInfo },
+        outsideAssetKey: 'forest-leaves-grass',
+        preloadedTheme: preloadedTheme ? {
+          id: preloadedTheme.id,
+          dirtyAssetKey: preloadedTheme.dirtyAssetKey,
+          cleanAssetKey: preloadedTheme.cleanAssetKey,
+        } : null,
+        cachedTextureCount: surfaceTextureCache.size,
+        region: currentRegionInfo ? {
+          ...currentRegionInfo,
+          bounds: { ...currentRegionInfo.bounds },
+        } : null,
+        clean: { ...cleanStatusCache },
+      };
     },
   };
 }

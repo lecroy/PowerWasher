@@ -1,13 +1,112 @@
-// Level-streak state: star rating, streak/shield tracking, and persistence.
-// The permanent NOZZLE_TIERS ladder (lifetime score) is never touched here —
-// this module only governs the separate, at-risk NOZZLE_SHAPES track.
-import { NOZZLE_SHAPES, shapeForStreak, demoteShape } from './progression.js';
+// Performance-owned career state. Spray pattern streaks and Pressure Rating
+// are both losable; score remains a record and never unlocks gameplay power.
+import {
+  MAX_PRESSURE_RATING,
+  NOZZLE_SHAPES,
+  NOZZLE_TIERS,
+  demoteShape,
+  resolvePressureTier,
+  shapeForStreak,
+  tierForRank,
+} from './progression.js';
+import { deriveSeed, LEVEL_GENERATOR_VERSION } from './levels.js';
 
 const STORAGE_KEY = 'pw_progress';
+const LEGACY_PRESSURE_KEY = 'pw_pressureUnlockScore';
+const PROGRESS_VERSION = 2;
 const MAX_SHIELDS = 2;
 
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function campaignSeed() {
+  try {
+    const values = new Uint32Array(1);
+    crypto.getRandomValues(values);
+    return values[0] || 1;
+  } catch {
+    return ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
+  }
+}
+
 function defaultProgress() {
-  return { version: 1, levelIndex: 0, streakCount: 0, shapeRank: 0, shields: 0 };
+  return {
+    version: PROGRESS_VERSION,
+    generatorVersion: LEVEL_GENERATOR_VERSION,
+    campaignSeed: campaignSeed(),
+    levelIndex: 0,
+    streakCount: 0,
+    shapeRank: 0,
+    shields: 0,
+    pressureRating: 0,
+    pressureTier: 0,
+    lastRatedLevel: 0,
+    pendingResult: null,
+  };
+}
+
+function safeLevel(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function migrateV1(parsed) {
+  const oldShapeMilestones = [0, 2, 4, 7];
+  const ratingEntries = [0, 4, 11, 22];
+  const rank = clamp(Math.floor(parsed.shapeRank || 0), 0, 3);
+  const streak = Math.max(0, Math.floor(parsed.streakCount || 0));
+  const shields = clamp(Math.floor(parsed.shields || 0), 0, MAX_SHIELDS);
+  const earned = Math.max(0, streak - oldShapeMilestones[rank]) + shields;
+  const nextGate = ratingEntries[rank + 1] ?? (MAX_PRESSURE_RATING + 1);
+  const pressureRating = rank === 3
+    ? MAX_PRESSURE_RATING
+    : Math.min(nextGate - 1, ratingEntries[rank] + earned);
+  const levelIndex = safeLevel(parsed.levelIndex);
+  // A v1 save had no campaign seed. Derive one from its durable fields so the
+  // same legacy save cannot produce a different campaign on every reload.
+  const migratedCampaignSeed = deriveSeed(
+    0x1e9ac9d5,
+    levelIndex + 1,
+    ((rank << 24) ^ (streak << 8) ^ shields) >>> 0,
+  );
+  // levelIndex was the currently playable job in v1. A pressure tier earned by
+  // migration may therefore only use gates from already-cleared jobs.
+  const eligiblePressureTier = NOZZLE_TIERS.reduce((eligible, tier) => {
+    return levelIndex > tier.unlockLevel ? tier.id : eligible;
+  }, 0);
+  return {
+    ...defaultProgress(),
+    campaignSeed: migratedCampaignSeed,
+    levelIndex,
+    streakCount: streak,
+    shapeRank: rank,
+    shields,
+    pressureRating,
+    pressureTier: Math.min(rank, eligiblePressureTier),
+  };
+}
+
+function sanitizeV2(parsed) {
+  const base = defaultProgress();
+  return {
+    ...base,
+    generatorVersion: Number.isSafeInteger(parsed.generatorVersion)
+      ? parsed.generatorVersion
+      : LEVEL_GENERATOR_VERSION,
+    campaignSeed: Number.isFinite(parsed.campaignSeed)
+      ? (parsed.campaignSeed >>> 0) || base.campaignSeed
+      : base.campaignSeed,
+    levelIndex: safeLevel(parsed.levelIndex),
+    streakCount: Math.max(0, Math.floor(parsed.streakCount || 0)),
+    shapeRank: clamp(Math.floor(parsed.shapeRank || 0), 0, NOZZLE_SHAPES.length - 1),
+    shields: clamp(Math.floor(parsed.shields || 0), 0, MAX_SHIELDS),
+    pressureRating: clamp(Math.floor(parsed.pressureRating || 0), 0, MAX_PRESSURE_RATING),
+    pressureTier: tierForRank(parsed.pressureTier).id,
+    lastRatedLevel: safeLevel(parsed.lastRatedLevel),
+    pendingResult: parsed.pendingResult && typeof parsed.pendingResult === 'object'
+      ? parsed.pendingResult
+      : null,
+  };
 }
 
 export function loadProgress() {
@@ -15,8 +114,13 @@ export function loadProgress() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultProgress();
     const parsed = JSON.parse(raw);
-    if (parsed.version !== 1) return defaultProgress();
-    return parsed;
+    if (parsed.version === 1) {
+      const migrated = migrateV1(parsed);
+      saveProgress(migrated);
+      return migrated;
+    }
+    if (parsed.version === PROGRESS_VERSION) return sanitizeV2(parsed);
+    return defaultProgress();
   } catch {
     return defaultProgress();
   }
@@ -25,58 +129,89 @@ export function loadProgress() {
 export function saveProgress(progress) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    // Remove the permanent score unlock only after the v2 state is durable.
+    localStorage.removeItem(LEGACY_PRESSURE_KEY);
   } catch {
-    // Storage unavailable/quota exceeded — non-fatal, progress just won't persist.
+    // Storage unavailable/quota exceeded — non-fatal, progress stays in memory.
   }
 }
 
-// First-pass par formula (flagged for playtest tuning, same as NOZZLE_TIERS
-// thresholds) — driven by wave number and this wave's actual piece count so
-// levels stay wave-indexed rather than hand-authored.
-export function computeParForWave(wave, pieceCount) {
+// Par is derived from actual generated area, topology, grime resistance, target
+// count, and the equipped loadout. Better gear therefore receives a tighter par
+// instead of making its own rating trivial to retain.
+export function computeParForWave(wave, pieceCount, difficulty = {}, loadout = null) {
+  const area = Math.max(1, difficulty.playableArea || pieceCount * 2.5 || 1);
+  const topology = Math.max(1, difficulty.topologyComplexity || 1);
+  const resistance = Math.max(1, difficulty.grimeResistance || 1);
+  const throughput = loadout
+    ? Math.max(
+      0.25,
+      (loadout.stampHalfL_px * loadout.stampHalfH_px * loadout.stampFraction)
+        / (22 * 5 * 0.22),
+    )
+    : 1;
+  const baseSeconds = 12 + 0.9 * Math.pow(area, 0.6) + 0.08 * pieceCount;
+  const complexityFactor = 1 + Math.max(0, topology - 1) * 0.12;
+  const throughputRoot = Math.sqrt(throughput);
+  const parTime = clamp(
+    baseSeconds * complexityFactor * Math.sqrt(resistance) / throughputRoot,
+    15 / throughputRoot,
+    240 / throughputRoot,
+  );
   return {
-    parScore: Math.round(pieceCount * 15),
-    parTime: 40 + wave * 1.2,
+    parScore: Math.round(pieceCount * (18 + (difficulty.recommendedPressureRank || 0) * 2)),
+    parTime,
+    throughput,
   };
 }
 
-// Star rating for a completed level, from stats ui.js already tracks.
-export function computeStars({ waveScore, elapsed, maxCombo, parScore, parTime }) {
-  const meetsTime = elapsed <= parTime;
-  const meetsCombo2 = maxCombo >= 6;
-  if (!(meetsTime || meetsCombo2)) {
-    return {
-      stars: 1,
-      keepsStreak: false,
-      nearMiss: { axis: 'time-or-combo', parTime, elapsed, needCombo: 6, maxCombo },
-    };
-  }
-  const meetsCombo3 = maxCombo >= 8;
-  const meetsScore3 = waveScore >= parScore * 1.25;
-  if (meetsTime && (meetsCombo3 || meetsScore3)) {
-    return { stars: 3, keepsStreak: true, nearMiss: null };
-  }
+export function computeStars({
+  elapsed,
+  peakMultiplier = 1,
+  maxCombo = peakMultiplier,
+  bonusTargetsRemoved = 0,
+  initialTargetCount = 1,
+  parTime,
+  parScore = 0,
+  waveScore = 0,
+}) {
+  const peak = Math.max(peakMultiplier, maxCombo || 1);
+  const time = clamp(parTime / Math.max(0.1, elapsed), 0, 1.25);
+  const bonus = clamp(bonusTargetsRemoved / Math.max(1, initialTargetCount), 0, 1);
+  const chain = clamp(peak / 8, 0, 1);
+  const performance = 0.7 * time + 0.2 * bonus + 0.1 * chain;
+  const stars = performance >= 1.03 ? 3 : performance >= 0.82 ? 2 : 1;
+  const ratingDelta = stars === 3 ? 3 : stars === 2 ? 1 : performance >= 0.68 ? -4 : -5;
+  const nextTarget = stars === 1 ? 0.82 : stars === 2 ? 1.03 : null;
   return {
-    stars: 2,
-    keepsStreak: true,
-    nearMiss: { axis: 'three-star', parScore: Math.round(parScore * 1.25), waveScore, needCombo: 8, maxCombo },
+    stars,
+    performance,
+    ratingDelta,
+    keepsStreak: stars >= 2,
+    components: { time, bonus, chain },
+    nearMiss: nextTarget ? {
+      axis: 'performance',
+      target: nextTarget,
+      performance,
+      parTime,
+      elapsed,
+      parScore,
+      waveScore,
+    } : null,
   };
 }
 
-// Advances (or demotes) the streak/shape state given this level's star rating.
-// Returns { progress, event } — `progress` is the clean state to persist,
-// `event` describes what happened for the caller to show a banner.
-export function advanceStreak(progress, stars) {
+function advancePattern(progress, stars) {
   const currentShape = NOZZLE_SHAPES[progress.shapeRank] || NOZZLE_SHAPES[0];
-
   if (stars >= 2) {
     const streakCount = progress.streakCount + 1;
     const shields = stars === 3 ? Math.min(MAX_SHIELDS, progress.shields + 1) : progress.shields;
     const shieldGained = shields > progress.shields;
     const newShape = shapeForStreak(streakCount);
-    const next = { version: 1, levelIndex: progress.levelIndex, streakCount, shapeRank: newShape.id, shields };
     return {
-      progress: next,
+      streakCount,
+      shapeRank: newShape.id,
+      shields,
       event: {
         type: newShape.id > currentShape.id ? 'shape-gained' : 'streak-continued',
         shape: newShape,
@@ -85,33 +220,75 @@ export function advanceStreak(progress, stars) {
       },
     };
   }
-
-  // Below 2 stars — a banked shield absorbs the hit, otherwise demote by one rank.
   if (progress.shields > 0) {
-    const next = { ...progress, shields: progress.shields - 1 };
     return {
-      progress: next,
-      event: { type: 'shield-saved', shape: currentShape, streakCount: progress.streakCount },
+      streakCount: progress.streakCount,
+      shapeRank: progress.shapeRank,
+      shields: progress.shields - 1,
+      event: {
+        type: 'shield-saved',
+        shape: currentShape,
+        streakCount: progress.streakCount,
+      },
     };
   }
-
   const demoted = demoteShape(currentShape);
-  // Reset streak to the RETAINED rank's own milestone (not to 0) so the next
-  // level is a short, achievable "win it back" rather than starting over.
-  const next = {
-    version: 1,
-    levelIndex: progress.levelIndex,
+  return {
     streakCount: demoted.streakMilestone,
     shapeRank: demoted.id,
-    shields: progress.shields,
-  };
-  return {
-    progress: next,
+    shields: 0,
     event: {
       type: demoted.id < currentShape.id ? 'demoted' : 'streak-lost-no-change',
       shape: demoted,
       previousShape: currentShape,
-      streakCount: next.streakCount,
+      streakCount: demoted.streakMilestone,
     },
+  };
+}
+
+export function advanceStreak(progress, rating, completedLevel) {
+  if (progress.lastRatedLevel === completedLevel) {
+    return {
+      progress,
+      event: { type: 'replay-no-reward', streakCount: progress.streakCount },
+      pressureEvent: { type: 'pressure-replay', rating: progress.pressureRating, delta: 0 },
+    };
+  }
+
+  const pattern = advancePattern(progress, rating.stars);
+  const pressureRating = clamp(
+    progress.pressureRating + rating.ratingDelta,
+    0,
+    MAX_PRESSURE_RATING,
+  );
+  const oldTier = tierForRank(progress.pressureTier);
+  const pressureTier = resolvePressureTier(oldTier.id, pressureRating, completedLevel);
+  const newTier = tierForRank(pressureTier);
+  const pressureEvent = {
+    type: pressureTier > oldTier.id ? 'pressure-promoted'
+      : pressureTier < oldTier.id ? 'pressure-demoted'
+        : rating.ratingDelta >= 0 ? 'pressure-gained' : 'pressure-lost',
+    fromTierId: oldTier.id,
+    fromTierName: oldTier.name,
+    toTierId: newTier.id,
+    toTierName: newTier.name,
+    rating: pressureRating,
+    delta: rating.ratingDelta,
+  };
+
+  return {
+    progress: {
+      ...progress,
+      version: PROGRESS_VERSION,
+      streakCount: pattern.streakCount,
+      shapeRank: pattern.shapeRank,
+      shields: pattern.shields,
+      pressureRating,
+      pressureTier,
+      lastRatedLevel: completedLevel,
+      pendingResult: null,
+    },
+    event: pattern.event,
+    pressureEvent,
   };
 }

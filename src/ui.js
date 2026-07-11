@@ -92,6 +92,7 @@ export class UI {
     this._comboWindow = 1.6;
     this._waveNumber = 1;
     this._totalPieces = 0;
+    this._initialTargets = 0;
     this._remaining = 0;
     this._waveStartScore = 0;
     this._waveStartTime = 0;
@@ -113,7 +114,6 @@ export class UI {
 
     this.highScore = readStoredInt('pw_highScore', 0);
     this.highWave = readStoredInt('pw_highWave', 1);
-    this.pressureUnlockScore = readStoredInt('pw_pressureUnlockScore', this.highScore);
     this._nozzleProgressSignature = '';
 
     this._removeStaleUI();
@@ -124,7 +124,7 @@ export class UI {
   }
 
   _removeStaleUI() {
-    for (const id of ['clean-message', 'power-glow', 'upgrade-message', 'title-screen']) {
+    for (const id of ['clean-message', 'power-glow', 'upgrade-message', 'title-screen', 'new-player-button']) {
       document.getElementById(id)?.remove();
     }
   }
@@ -156,7 +156,9 @@ export class UI {
       this._newPlayerButton.setAttribute('aria-busy', 'true');
       this._onResetProgress?.();
     });
-    uiRoot.appendChild(this._newPlayerButton);
+    // Keep this test utility outside #ui so the results dialog can make the
+    // gameplay HUD inert without disabling Reset All in the upper-right.
+    document.body.appendChild(this._newPlayerButton);
 
     const frame = element('div', { id: 'hud-frame' });
     frame.classList.add('under-title');
@@ -260,7 +262,7 @@ export class UI {
     objectiveMeta.appendChild(this._remainingTargetsEl);
     objectivePod.append(objectiveHeading, this._objectiveProgressWrap, objectiveMeta);
 
-    // Right wing: permanent pressure tier, streak-earned pattern and guards.
+    // Right wing: performance-rated pressure tier, streak-earned pattern and guards.
     const loadoutPod = element('section', { id: 'hud-loadout-pod', className: 'hud-pod' });
     loadoutPod.setAttribute('aria-label', 'Sprayer loadout and win streak');
     const loadoutHeading = element('div', { id: 'loadout-heading', className: 'module-heading' });
@@ -382,6 +384,7 @@ export class UI {
     });
     const titlePrompt = element('div', { id: 'title-prompt' });
     titlePrompt.append(icon('pointer'), document.createTextNode('HOLD TO ENGAGE'));
+    this._titlePromptEl = titlePrompt;
     this._titleEl.append(titleEmblem, titleKicker, titleName, titleSubtitle, titlePrompt);
     document.body.appendChild(this._titleEl);
     this._titleVisible = true;
@@ -390,6 +393,7 @@ export class UI {
   startWave(waveNumber, totalPieces, context = {}) {
     this._waveNumber = waveNumber;
     this._totalPieces = Math.max(0, totalPieces);
+    this._initialTargets = this._totalPieces;
     this._remaining = Math.max(0, totalPieces);
     this._waveStartScore = this.score;
     this._waveStartTime = performance.now();
@@ -576,12 +580,25 @@ export class UI {
       waveScore: this.score - this._waveStartScore,
       elapsed: (performance.now() - this._waveStartTime) / 1000,
       maxCombo: this._maxCombo,
+      peakMultiplier: this._maxCombo,
+      bonusTargetsRemoved: this._hitsThisWave,
+      initialTargetCount: this._initialTargets,
     };
   }
 
-  showCleanMessage(levelName, rating, streakEvent, nextWaveNumber = this._waveNumber + 1) {
-    const elapsed = ((performance.now() - this._waveStartTime) / 1000).toFixed(1);
-    const waveScore = this.score - this._waveStartScore;
+  showCleanMessage(
+    levelName,
+    rating,
+    streakEvent,
+    pressureEvent,
+    nextWaveNumber = this._waveNumber + 1,
+    summary = null,
+  ) {
+    const liveSummary = this.getWaveStats();
+    const resultSummary = summary || liveSummary;
+    const elapsed = Number(resultSummary.elapsed || 0).toFixed(1);
+    const waveScore = Math.round(resultSummary.waveScore || 0);
+    const peakMultiplier = resultSummary.peakMultiplier || resultSummary.maxCombo || 1;
 
     let newBest = false;
     if (this.score > this.highScore) {
@@ -601,20 +618,21 @@ export class UI {
 
     let statsHtml =
       `${levelName ? `${levelName} &nbsp;·&nbsp; ` : ''}WAVE ${this._waveNumber} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
-      `TIME ${elapsed}s &nbsp;·&nbsp; PEAK CHAIN ×${this._maxCombo}`;
+      `TIME ${elapsed}s &nbsp;·&nbsp; PEAK CHAIN ×${peakMultiplier}`;
 
     if (rating) {
       const stars = '★'.repeat(rating.stars) + '☆'.repeat(3 - rating.stars);
       statsHtml += `<br><span class="clean-stars">${stars}</span>`;
       if (rating.nearMiss) {
         const nearMiss = rating.nearMiss;
-        statsHtml += nearMiss.axis === 'three-star'
-          ? `<br><span class="clean-near-miss">3★ target: ${nearMiss.parScore.toLocaleString()} pts or ×8 chain</span>`
-          : `<br><span class="clean-near-miss">2★ target: ${nearMiss.parTime.toFixed(0)}s or ×6 chain</span>`;
+        statsHtml += `<br><span class="clean-near-miss">NEXT RATING: ${Math.round(nearMiss.target * 100)}% PERFORMANCE</span>`;
       }
     }
     if (streakEvent) {
       statsHtml += `<br><span class="clean-streak">${this._describeStreakEvent(streakEvent)}</span>`;
+    }
+    if (pressureEvent) {
+      statsHtml += `<br><span class="clean-streak">${this._describePressureEvent(pressureEvent)}</span>`;
     }
     this.cleanStats.innerHTML = statsHtml;
     const paddedNextWave = String(Math.max(1, nextWaveNumber)).padStart(2, '0');
@@ -644,6 +662,26 @@ export class UI {
         return `STREAK BROKEN — ${event.shape.name.toUpperCase()} RETAINED`;
       case 'streak-lost-no-change':
         return 'STREAK RESET — STANDARD NOZZLE RETAINED';
+      case 'replay-no-reward':
+        return 'RESULT ALREADY BANKED';
+      default:
+        return '';
+    }
+  }
+
+  _describePressureEvent(event) {
+    const delta = event.delta > 0 ? `+${event.delta}` : String(event.delta || 0);
+    switch (event.type) {
+      case 'pressure-promoted':
+        return `PRESSURE ${delta} — ${event.toTierName.toUpperCase()} EARNED`;
+      case 'pressure-demoted':
+        return `PRESSURE ${delta} — DOWNGRADED TO ${event.toTierName.toUpperCase()}`;
+      case 'pressure-gained':
+        return `PRESSURE RATING ${delta} — ${event.rating}/28`;
+      case 'pressure-lost':
+        return `PRESSURE RATING ${delta} — ${event.rating}/28`;
+      case 'pressure-replay':
+        return `PRESSURE RATING HELD — ${event.rating}/28`;
       default:
         return '';
     }
@@ -680,28 +718,12 @@ export class UI {
     this._nozzleMarkEl.textContent = `MK ${ROMAN_NUMERALS[tier.id] || tier.id + 1}`;
   }
 
-  persistPressureUnlock(scoreThreshold) {
-    if (scoreThreshold <= this.pressureUnlockScore) return;
-    this.pressureUnlockScore = scoreThreshold;
-    writeStoredValue('pw_pressureUnlockScore', scoreThreshold);
-  }
-
-  setNozzleProgress(fraction, nextTier = null, score = this.score) {
-    const progress = Math.max(0, Math.min(1, fraction));
+  setNozzleProgress(state) {
+    const progress = Math.max(0, Math.min(1, state.fraction));
     const percent = Math.round(progress * 100);
-    let label;
-    let value;
-    let ariaValue;
-    if (nextTier) {
-      const remaining = Math.max(0, nextTier.threshold - score);
-      label = `NEXT / ${nextTier.name}`;
-      value = `${remaining.toLocaleString()} PTS`;
-      ariaValue = `${remaining} points to ${nextTier.name}`;
-    } else {
-      label = 'MAX PRESSURE OUTPUT';
-      value = '100%';
-      ariaValue = 'Maximum pressure tier';
-    }
+    const label = state.label;
+    const value = state.value;
+    const ariaValue = state.ariaValue;
 
     const signature = `${percent}|${label}|${value}`;
     if (signature === this._nozzleProgressSignature) return;
@@ -724,8 +746,8 @@ export class UI {
     );
   }
 
-  showUpgradeBanner(tier) {
-    this._upgradeTitleEl.textContent = 'PRESSURE UPGRADE';
+  showUpgradeBanner(tier, demoted = false) {
+    this._upgradeTitleEl.textContent = demoted ? 'PRESSURE DOWNGRADE' : 'PRESSURE UPGRADE';
     const mark = ROMAN_NUMERALS[tier.id] || tier.id + 1;
     this._upgradeStatsEl.textContent = `MK ${mark} // ${tier.name}`;
     this._upgradeEl.classList.add('visible');
@@ -734,6 +756,15 @@ export class UI {
       () => this._upgradeEl.classList.remove('visible'),
       2500,
     );
+  }
+
+  setGameReady(ready) {
+    if (!this._titlePromptEl || !this._titleVisible) return;
+    this._titlePromptEl.replaceChildren(
+      icon(ready ? 'pointer' : 'pressure'),
+      document.createTextNode(ready ? 'HOLD TO ENGAGE' : 'PREPARING SURFACE'),
+    );
+    this._titlePromptEl.setAttribute('aria-live', 'polite');
   }
 
   hideTitle() {

@@ -776,7 +776,7 @@
 #title-name {
   margin: 5px 0 12px;
   color: var(--hud-text);
-  font-size: clamp(52px, 8vw, 92px);
+  font-size: clamp(38px, 8vw, 92px);
   font-weight: 820;
   letter-spacing: 0.08em;
   line-height: 0.9;

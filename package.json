@@ -1,10 +1,12 @@
 {
   "name": "powerwasher",
   "version": "0.1.0",
+  "type": "module",
   "description": "A 3D power washing game built with Three.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "node --test tests/endless.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

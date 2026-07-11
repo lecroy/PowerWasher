@@ -1,11 +1,15 @@
-// Nozzle tier progression: unlocked permanently as the player's score climbs.
-// Tier 0 matches today's default spray/stamp/jet dimensions exactly.
+// Pressure Rating progression. Score is record-only: pressure is promoted by
+// level performance, uses hysteresis to avoid rank flicker, and can be lost.
+export const MAX_PRESSURE_RATING = 28;
+
 export const NOZZLE_TIERS = [
   {
     id: 0,
     name: 'Trickle',
     icon: '💧',
-    threshold: 0,
+    promoteRating: 0,
+    retainRating: 0,
+    unlockLevel: 1,
     hitHalfL: 0.85,
     hitHalfH: 0.12,
     stampHalfL_px: 22,
@@ -17,73 +21,121 @@ export const NOZZLE_TIERS = [
     mistPerFrame: 4,
     mistSpread: 0.08,
     impactPressure: 0.82,
+    armorDamage: 1,
   },
   {
     id: 1,
     name: 'Jet Stream',
     icon: '🌊',
-    threshold: 750,
-    hitHalfL: 1.05,
-    hitHalfH: 0.16,
-    stampHalfL_px: 26,
-    stampHalfH_px: 7,
-    stampFraction: 0.35,
-    jetRadiusTop: 0.055,
-    jetRadiusBottom: 0.15,
+    promoteRating: 4,
+    retainRating: 2,
+    unlockLevel: 4,
+    hitHalfL: 1.0,
+    hitHalfH: 0.14,
+    stampHalfL_px: 24,
+    stampHalfH_px: 6,
+    stampFraction: 0.25,
+    jetRadiusTop: 0.05,
+    jetRadiusBottom: 0.14,
     jetColor: [0.05, 0.35, 0.85],
-    mistPerFrame: 6,
+    mistPerFrame: 5,
     mistSpread: 0.10,
     impactPressure: 1.0,
+    armorDamage: 1,
   },
   {
     id: 2,
     name: 'Power Nozzle',
     icon: '⚡',
-    threshold: 2500,
-    hitHalfL: 1.3,
-    hitHalfH: 0.22,
-    stampHalfL_px: 30,
-    stampHalfH_px: 9,
-    stampFraction: 0.55,
-    jetRadiusTop: 0.07,
-    jetRadiusBottom: 0.19,
+    promoteRating: 11,
+    retainRating: 8,
+    unlockLevel: 8,
+    hitHalfL: 1.15,
+    hitHalfH: 0.16,
+    stampHalfL_px: 27,
+    stampHalfH_px: 7,
+    stampFraction: 0.27,
+    jetRadiusTop: 0.065,
+    jetRadiusBottom: 0.17,
     jetColor: [0.10, 0.55, 0.95],
-    mistPerFrame: 8,
+    mistPerFrame: 7,
     mistSpread: 0.13,
     impactPressure: 1.22,
+    armorDamage: 1,
   },
   {
     id: 3,
     name: 'Turbo Cannon',
     icon: '🔱',
-    threshold: 6000,
-    hitHalfL: 1.6,
-    hitHalfH: 0.30,
-    stampHalfL_px: 36,
-    stampHalfH_px: 12,
-    stampFraction: 0.90,
-    jetRadiusTop: 0.09,
-    jetRadiusBottom: 0.24,
+    promoteRating: 22,
+    retainRating: 17,
+    unlockLevel: 14,
+    hitHalfL: 1.3,
+    hitHalfH: 0.19,
+    stampHalfL_px: 30,
+    stampHalfH_px: 8,
+    stampFraction: 0.30,
+    jetRadiusTop: 0.08,
+    jetRadiusBottom: 0.21,
     jetColor: [0.55, 0.85, 1.0],
-    mistPerFrame: 12,
+    mistPerFrame: 10,
     mistSpread: 0.17,
     impactPressure: 1.45,
+    armorDamage: 2,
   },
 ];
 
-// Highest-unlocked tier for a given total score.
-export function tierForScore(score) {
-  let result = NOZZLE_TIERS[0];
-  for (const t of NOZZLE_TIERS) {
-    if (score >= t.threshold) result = t;
-  }
-  return result;
+export function tierForRank(rank) {
+  return NOZZLE_TIERS[Math.max(0, Math.min(NOZZLE_TIERS.length - 1, Math.floor(rank || 0)))];
 }
 
 // Next locked tier after the given tier, or null if already maxed.
 export function nextTier(currentTier) {
   const idx = NOZZLE_TIERS.findIndex(t => t.id === currentTier.id);
   return idx >= 0 && idx < NOZZLE_TIERS.length - 1 ? NOZZLE_TIERS[idx + 1] : null;
+}
+
+// At most one tier changes per result. Promotion is gated by both rating and
+// campaign depth; demotion uses a lower retention threshold.
+export function resolvePressureTier(currentRank, rating, completedLevel) {
+  const rank = tierForRank(currentRank).id;
+  const current = NOZZLE_TIERS[rank];
+  if (rank > 0 && rating < current.retainRating) return rank - 1;
+  const next = NOZZLE_TIERS[rank + 1];
+  if (
+    next
+    && rating >= next.promoteRating
+    && completedLevel >= next.unlockLevel
+  ) return rank + 1;
+  return rank;
+}
+
+export function pressureProgressState(progress, currentLevel) {
+  const rank = tierForRank(progress.pressureTier).id;
+  const current = NOZZLE_TIERS[rank];
+  const next = NOZZLE_TIERS[rank + 1];
+  const rating = Math.max(0, Math.min(MAX_PRESSURE_RATING, progress.pressureRating || 0));
+  if (!next) {
+    return {
+      fraction: rating / MAX_PRESSURE_RATING,
+      label: 'PRESSURE RATING / AT RISK',
+      value: `${rating}/${MAX_PRESSURE_RATING}`,
+      ariaValue: `Pressure rating ${rating} of ${MAX_PRESSURE_RATING}; Turbo Cannon retained at 17`,
+    };
+  }
+  const span = Math.max(1, next.promoteRating - current.promoteRating);
+  const fraction = Math.max(0, Math.min(1, (rating - current.promoteRating) / span));
+  // unlockLevel is the job that must be cleared, so the new tier is first
+  // available on the following level.
+  const gateLocked = currentLevel <= next.unlockLevel;
+  return {
+    fraction: gateLocked ? Math.min(0.98, fraction) : fraction,
+    label: gateLocked ? `CLEAR LEVEL ${String(next.unlockLevel).padStart(2, '0')}` : `RATING / ${next.name.toUpperCase()}`,
+    value: `${rating}/${next.promoteRating}`,
+    ariaValue: gateLocked
+      ? `${next.name} unlocks after clearing level ${next.unlockLevel}; pressure rating ${rating} of ${next.promoteRating}`
+      : `Pressure rating ${rating} of ${next.promoteRating} for ${next.name}`,
+  };
 }
 
 // Nozzle shapes: earned via level-streak performance, lost on a poor level
@@ -107,10 +159,10 @@ export const NOZZLE_SHAPES = [
     id: 1,
     name: 'Fan Spray',
     icon: '🌫️',
-    streakMilestone: 2,
+    streakMilestone: 3,
     hitScaleL: 1.25,
     hitScaleH: 1.3,
-    stampScale: 1.15,
+    stampScale: 0.65,
     jetRadiusScale: 1.3,
     jetSkin: 'fan',
   },
@@ -118,10 +170,10 @@ export const NOZZLE_SHAPES = [
     id: 2,
     name: 'Twin Jet',
     icon: '💦',
-    streakMilestone: 4,
+    streakMilestone: 7,
     hitScaleL: 1.4,
     hitScaleH: 1.3,
-    stampScale: 1.3,
+    stampScale: 0.60,
     jetRadiusScale: 1.0,
     jetSkin: 'twin',
     dualLens: true,
@@ -130,10 +182,10 @@ export const NOZZLE_SHAPES = [
     id: 3,
     name: 'Vortex',
     icon: '🌀',
-    streakMilestone: 7,
+    streakMilestone: 12,
     hitScaleL: 1.6,
     hitScaleH: 1.5,
-    stampScale: 1.5,
+    stampScale: 0.48,
     jetRadiusScale: 1.15,
     jetSkin: 'vortex',
     armorBonus: 1,
@@ -175,5 +227,6 @@ export function composeTierShape(tier, shape) {
     jetSkin: shape.jetSkin,
     dualLens: !!shape.dualLens,
     armorBonus: shape.armorBonus || 0,
+    armorDamage: (tier.armorDamage || 1) + (shape.armorBonus || 0),
   };
 }
