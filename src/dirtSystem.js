@@ -39,6 +39,16 @@ const VIEW_HX = 18;
 const VIEW_HY = 12;
 const CHUNK   = 10;
 
+// Armored dirt uses a short authored spring instead of rigid-body physics.
+// The response is intentionally readable inside the 90 ms spray hit cadence:
+// it leans downstream quickly, flutters, then returns exactly to its anchor.
+const RESIST_TILT_RESPONSE = 12.0;
+const RESIST_TILT_DECAY = 3.2;
+const RESIST_FLUTTER_SPEED = 24.0;
+const RESIST_FLUTTER_DECAY = 5.0;
+const RESIST_LIFT_DECAY = 4.2;
+const RESIST_FLASH_DECAY = 22.0;
+
 function pickSizeClass(wave) {
   // Later waves skew toward smalls (more sweeping needed)
   const smallWeight = Math.min(0.70, 0.45 + wave * 0.025);
@@ -55,6 +65,14 @@ function makeGeometry(size) {
     case 2: return new THREE.DodecahedronGeometry(size * 0.5, 0);
     case 3: return new THREE.OctahedronGeometry(size * 0.55, 0);
   }
+}
+
+function disposeMeshTree(root) {
+  root.traverse((child) => {
+    child.geometry?.dispose();
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    for (const material of materials) material?.dispose();
+  });
 }
 
 // Single material factory
@@ -90,6 +108,12 @@ export class DirtSystem {
     this._spawnSample = null; // null = use default full-field uniform spawn
     this._region = null; // null = no constraint (revealChunks can spawn anywhere)
     this._maxPieces = null; // null = keep the wave-indexed count as-is
+
+    // Shared reaction scratch keeps the held-spray path allocation-free.
+    this._reactionTangent = new THREE.Vector3();
+    this._reactionAxis = new THREE.Vector3();
+    this._reactionWorldPos = new THREE.Vector3();
+    this._reactionQuaternion = new THREE.Quaternion();
   }
 
   setWave(n) { this._wave = n; }
@@ -110,8 +134,7 @@ export class DirtSystem {
   spawn() {
     for (const m of this._objects) {
       this._group.remove(m);
-      m.geometry.dispose();
-      m.material.dispose();
+      disposeMeshTree(m);
     }
     this._objects.length = 0;
     this._hitPoints.clear();
@@ -131,9 +154,19 @@ export class DirtSystem {
     return this._objects.length;
   }
 
-  // Returns: 'destroyed' | 'damaged' | 'split' — for main.js to react
-  // forceDestroy: Power Jet override — bypasses remaining armor HP entirely
-  hit(mesh, forceDestroy = false) {
+  // Returns: 'destroyed' | 'damaged' | 'split' — for main.js to react.
+  // Power Surge can bypass remaining armor, while the other feedback inputs
+  // keep a resisted hit and its eventual launch pointed along the same stream.
+  hit(mesh, options = {}) {
+    // Preserve the old boolean form for any debug callers outside main.js.
+    if (typeof options === 'boolean') options = { forceDestroy: options };
+    const {
+      forceDestroy = false,
+      incomingDirection = null,
+      impactPoint = null,
+      pressure = 1,
+    } = options;
+
     if (!this._hitPoints.has(mesh)) return 'destroyed';
 
     const hp = this._hitPoints.get(mesh);
@@ -146,7 +179,7 @@ export class DirtSystem {
         mesh.getWorldPosition(worldPos);
         const children = [];
         for (let i = 0; i < 4; i++) {
-          const child = this._spawnSmallAt(worldPos);
+          const child = this._spawnSmallAt(worldPos, mesh.userData.chunkKey ?? null);
           if (child) children.push(child);
         }
         return { type: 'split', children };
@@ -158,19 +191,7 @@ export class DirtSystem {
     const hpLeft = hp - 1;
     this._hitPoints.set(mesh, hpLeft);
 
-    // Flash white then restore to this piece's own emissive level
-    const baseEmissive = mesh.userData.baseEmissive ?? 0.18;
-    mesh.material.emissiveIntensity = 3.0;
-    setTimeout(() => {
-      if (mesh.material) mesh.material.emissiveIntensity = baseEmissive;
-    }, 80);
-
-    // Angular spin impulse — armored pieces visibly roll more with each hit
-    if (mesh.userData.angularVel) {
-      mesh.userData.angularVel.x += (Math.random() - 0.5) * 14.0;
-      mesh.userData.angularVel.y += (Math.random() - 0.5) * 14.0;
-      mesh.userData.angularVel.z += (Math.random() - 0.5) *  8.0;
-    }
+    this._kickResistantPiece(mesh, incomingDirection, impactPoint, pressure);
 
     // Shell cracks: fade opacity and expand scale toward the final hit
     if (mesh.userData.shell && mesh.userData.maxHp) {
@@ -180,14 +201,63 @@ export class DirtSystem {
       shell.scale.setScalar(1.0 + (1.0 - frac) * 0.18);  // swells slightly as it breaks
     }
 
-    // Small knockback so it visibly reacts to the impact
-    const wiggle = mesh.userData.normal.clone()
-      .multiplyScalar(0.18)
-      .add(new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.08, 0));
-    mesh.position.add(wiggle);
-    setTimeout(() => { if (mesh.position) mesh.position.sub(wiggle); }, 55);
+    return {
+      type: 'damaged',
+      hpLeft,
+      feedbackStrength: THREE.MathUtils.clamp(pressure, 0.65, 2.2),
+    };
+  }
 
-    return { type: 'damaged', hpLeft };
+  _kickResistantPiece(mesh, incomingDirection, impactPoint, pressure) {
+    const reaction = mesh.userData.resistReaction;
+    if (!reaction) return;
+
+    const normal = mesh.userData.normal || this.normal;
+    const tangent = this._reactionTangent;
+    if (incomingDirection) tangent.copy(incomingDirection);
+    else tangent.set(0, 0, 0);
+    tangent.addScaledVector(normal, -tangent.dot(normal));
+
+    // A near-head-on ray has no useful surface direction. Fall back to the
+    // radial direction from the cursor so the piece still hinges away from it.
+    if (tangent.lengthSq() < 0.0001 && impactPoint) {
+      mesh.getWorldPosition(this._reactionWorldPos);
+      tangent.copy(this._reactionWorldPos).sub(impactPoint);
+      tangent.addScaledVector(normal, -tangent.dot(normal));
+    }
+    if (tangent.lengthSq() < 0.0001) tangent.set(1, 0, 0);
+    tangent.normalize();
+
+    this._reactionAxis.crossVectors(normal, tangent);
+    if (this._reactionAxis.lengthSq() < 0.0001) this._reactionAxis.set(0, 1, 0);
+    else this._reactionAxis.normalize();
+
+    if (reaction.active) {
+      reaction.axis.lerp(this._reactionAxis, 0.65).normalize();
+      reaction.tangent.lerp(tangent, 0.65).normalize();
+    } else {
+      reaction.axis.copy(this._reactionAxis);
+      reaction.tangent.copy(tangent);
+    }
+
+    const p = THREE.MathUtils.clamp(pressure, 0.65, 2.2);
+    const tiltKick = 0.065 + p * 0.035;
+    const flutterKick = 0.014 + p * 0.007;
+    reaction.targetTilt = Math.min(
+      0.19,
+      Math.max(reaction.targetTilt, reaction.currentTilt * 0.65) + tiltKick
+    );
+    reaction.flutterAmplitude = Math.min(
+      0.05,
+      reaction.flutterAmplitude * 0.7 + flutterKick
+    );
+    reaction.liftAmplitude = Math.max(reaction.liftAmplitude, 0.012 + p * 0.006);
+    reaction.elapsed = 0;
+    reaction.phase = (reaction.phase + Math.PI * 0.37) % (Math.PI * 2);
+    reaction.flash = 1;
+    reaction.pressure = p;
+    reaction.active = true;
+    mesh.material.emissiveIntensity = 3.0;
   }
 
   _spawnOne(u, v, chunkKey = null) {
@@ -259,9 +329,23 @@ export class DirtSystem {
         new THREE.MeshStandardMaterial({ color: 0xaabbcc, wireframe: true, transparent: true, opacity: 0.38 })
       );
       mesh.add(shell);
-      mesh.userData.shell     = shell;
-      mesh.userData.angularVel = new THREE.Vector3();
-      mesh.userData.maxHp     = hitsRequired;
+      mesh.userData.shell = shell;
+      mesh.userData.maxHp = hitsRequired;
+      mesh.userData.resistReaction = {
+        active: false,
+        restPosition: mesh.position.clone(),
+        restQuaternion: mesh.quaternion.clone(),
+        axis: new THREE.Vector3(1, 0, 0),
+        tangent: new THREE.Vector3(1, 0, 0),
+        currentTilt: 0,
+        targetTilt: 0,
+        flutterAmplitude: 0,
+        liftAmplitude: 0,
+        elapsed: 0,
+        phase: Math.random() * Math.PI * 2,
+        flash: 0,
+        pressure: 1,
+      };
     }
 
     if (hitsRequired > 1) this._hitPoints.set(mesh, hitsRequired);
@@ -277,22 +361,40 @@ export class DirtSystem {
     return mesh;
   }
 
-  _spawnSmallAt(worldPos) {
+  _spawnSmallAt(worldPos, chunkKey = null) {
     const size = THREE.MathUtils.randFloat(0.3, 0.55);
     const smallPalette = this._chunkColors ?? COLORS;
     const colorHex = smallPalette[Math.floor(Math.random() * smallPalette.length)];
     const mesh = new THREE.Mesh(makeGeometry(size), _makeMaterial(colorHex, 0.22, plasterTex));
     mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
 
-    // Place near the split origin, offset slightly
-    const offset = new THREE.Vector3(
-      (Math.random() - 0.5) * 1.2,
-      (Math.random() - 0.5) * 0.4,
-      (Math.random() - 0.5) * 0.6
-    );
-    mesh.position.copy(worldPos).add(offset);
-    // Convert world pos back to group-local
-    mesh.position.sub(this._group.position);
+    // Convert the panned world position back to the surface's persistent local
+    // coordinates, then keep every split child inside the clearable region.
+    const logicalWorldPos = worldPos.clone().sub(this._group.position);
+    const splitOrigin = this.surface.worldToLocal(logicalWorldPos);
+    let u = splitOrigin.x;
+    let v = splitOrigin.y;
+    let foundInside = !this._region || regionContains(this._region, u, v);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const candidateU = splitOrigin.x + (Math.random() - 0.5) * 1.2;
+      const candidateV = splitOrigin.y + (Math.random() - 0.5) * 0.8;
+      if (this._region && !regionContains(this._region, candidateU, candidateV)) continue;
+      u = candidateU;
+      v = candidateV;
+      foundInside = true;
+      break;
+    }
+    if (!foundInside) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+      return null;
+    }
+
+    const pos = new THREE.Vector3(u, v, 0);
+    pos.applyQuaternion(this.surface.quaternion);
+    pos.add(this.surface.position);
+    pos.addScaledVector(this.normal, size * 0.5);
+    mesh.position.copy(pos);
 
     mesh.userData = {
       points: 10,
@@ -300,10 +402,15 @@ export class DirtSystem {
       normal: this.normal.clone(),
       isDirt: true,
       color: colorHex,
+      chunkKey,
     };
 
     this._group.add(mesh);
     this._objects.push(mesh);
+    if (chunkKey !== null) {
+      if (!this._chunkMeshes.has(chunkKey)) this._chunkMeshes.set(chunkKey, []);
+      this._chunkMeshes.get(chunkKey).push(mesh);
+    }
     return mesh;
   }
 
@@ -329,12 +436,15 @@ export class DirtSystem {
         }
 
         const density = Math.min(4 + this._wave, 10);
-        for (let i = 0; i < density; i++) {
-          this._spawnOne(
-            cx * CHUNK + THREE.MathUtils.randFloat(0.5, CHUNK - 0.5),
-            cy * CHUNK + THREE.MathUtils.randFloat(0.5, CHUNK - 0.5),
-            key
-          );
+        let spawned = 0;
+        let attempts = 0;
+        while (spawned < density && attempts < density * 4) {
+          attempts++;
+          const x = cx * CHUNK + THREE.MathUtils.randFloat(0.5, CHUNK - 0.5);
+          const y = cy * CHUNK + THREE.MathUtils.randFloat(0.5, CHUNK - 0.5);
+          if (this._region && !regionContains(this._region, x, y)) continue;
+          this._spawnOne(x, y, key);
+          spawned++;
         }
       }
     }
@@ -354,8 +464,7 @@ export class DirtSystem {
           if (idx !== -1) this._objects.splice(idx, 1);
           this._hitPoints.delete(m);
           this._group.remove(m);
-          m.geometry.dispose();
-          m.material.dispose();
+          disposeMeshTree(m);
         }
         this._chunkMeshes.delete(key);
       }
@@ -370,6 +479,10 @@ export class DirtSystem {
   }
 
   get objects() { return this._objects; }
+
+  hitPointsFor(mesh) {
+    return this._hitPoints.get(mesh) ?? (this._objects.includes(mesh) ? 1 : 0);
+  }
 
   remove(mesh) {
     const i = this._objects.indexOf(mesh);
@@ -387,14 +500,53 @@ export class DirtSystem {
 
   update(delta) {
     for (const m of this._objects) {
-      const v = m.userData.angularVel;
-      if (!v || v.lengthSq() < 0.0002) continue;
-      m.rotation.x += v.x * delta;
-      m.rotation.y += v.y * delta;
-      m.rotation.z += v.z * delta;
-      // Slower decay — spin lingers ~1s so hits visibly stack
-      const decay = Math.exp(-2.5 * delta);
-      v.multiplyScalar(decay);
+      const reaction = m.userData.resistReaction;
+      if (!reaction?.active) continue;
+
+      reaction.elapsed += delta;
+      const follow = 1 - Math.exp(-RESIST_TILT_RESPONSE * delta);
+      reaction.currentTilt += (reaction.targetTilt - reaction.currentTilt) * follow;
+      reaction.targetTilt *= Math.exp(-RESIST_TILT_DECAY * delta);
+      reaction.flutterAmplitude *= Math.exp(-RESIST_FLUTTER_DECAY * delta);
+      reaction.liftAmplitude *= Math.exp(-RESIST_LIFT_DECAY * delta);
+      reaction.flash *= Math.exp(-RESIST_FLASH_DECAY * delta);
+
+      // Flutter attacks over the first few frames so it never overpowers the
+      // downstream lean, then dies faster than the slow stubborn rotation.
+      const flutterAttack = Math.min(1, reaction.elapsed * 10);
+      const flutterWave = Math.sin(
+        reaction.elapsed * RESIST_FLUTTER_SPEED + reaction.phase
+      );
+      const flutterAngle = flutterWave * reaction.flutterAmplitude * flutterAttack;
+      const totalTilt = reaction.currentTilt + flutterAngle;
+
+      this._reactionQuaternion.setFromAxisAngle(reaction.axis, totalTilt);
+      m.quaternion.copy(reaction.restQuaternion).premultiply(this._reactionQuaternion);
+
+      const lift = Math.abs(flutterWave) * reaction.liftAmplitude * flutterAttack;
+      m.position.copy(reaction.restPosition)
+        .addScaledVector(m.userData.normal || this.normal, lift)
+        .addScaledVector(reaction.tangent, flutterWave * reaction.liftAmplitude * 0.18 * flutterAttack);
+
+      const baseEmissive = m.userData.baseEmissive ?? 0.18;
+      m.material.emissiveIntensity = THREE.MathUtils.lerp(baseEmissive, 3.0, reaction.flash);
+
+      const settled = reaction.currentTilt < 0.004
+        && reaction.targetTilt < 0.002
+        && reaction.flutterAmplitude < 0.001
+        && reaction.liftAmplitude < 0.001
+        && reaction.flash < 0.01;
+      if (reaction.elapsed > 1.1 && settled) {
+        reaction.active = false;
+        reaction.currentTilt = 0;
+        reaction.targetTilt = 0;
+        reaction.flutterAmplitude = 0;
+        reaction.liftAmplitude = 0;
+        reaction.flash = 0;
+        m.position.copy(reaction.restPosition);
+        m.quaternion.copy(reaction.restQuaternion);
+        m.material.emissiveIntensity = baseEmissive;
+      }
     }
   }
 }

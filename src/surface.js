@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import concreteUrl    from '../assets/textures/concrete_floor_02_diff_4k.jpg?url';
 import polystyreneUrl from '../assets/textures/polystyrene_diff_4k.jpg?url';
+import grassUrl       from '../assets/textures/grass/forest_leaves_02_diffuse_4k.jpg?url';
 
 // Mask covers surface-local coords: X ∈ [-80, 80], Y ∈ [-60, 60]
 const MASK_SIZE = 1024;
@@ -12,15 +13,66 @@ export function createSurface(scene) {
 
   // Load surface textures
   const tLoader = new THREE.TextureLoader();
-  function loadSurfaceTex(url) {
-    const t = tLoader.load(url);
+  function configureSurfaceTex(t) {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = 8;
     return t;
   }
+  function loadSurfaceTex(url) {
+    return configureSurfaceTex(tLoader.load(url));
+  }
   const concreteTex    = loadSurfaceTex(concreteUrl);
   const polystyreneTex = loadSurfaceTex(polystyreneUrl);
+  const grassTex       = loadSurfaceTex(grassUrl);
+
+  // Dirty themes are loaded ahead of the wave transition, then swapped only
+  // after decoding succeeds. This prevents a one-frame placeholder flash and
+  // makes rapid/stale theme requests harmless.
+  const dirtyTextureCache = new Map();
+  dirtyTextureCache.set(concreteUrl, {
+    texture: concreteTex,
+    promise: Promise.resolve(concreteTex),
+  });
+  let currentDirtyUrl = concreteUrl;
+  let preloadedDirtyUrl = null;
+  let preloadedThemeId = null;
+  let requestedDirtyUrl = null;
+  let requestedThemeId = 0;
+
+  function getDirtyTexture(url) {
+    const cached = dirtyTextureCache.get(url);
+    if (cached) return cached.promise;
+
+    const entry = { texture: null, promise: null };
+    entry.promise = new Promise((resolve, reject) => {
+      const texture = configureSurfaceTex(tLoader.load(
+        url,
+        () => {
+          entry.texture = texture;
+          resolve(texture);
+        },
+        undefined,
+        (error) => {
+          texture.dispose();
+          dirtyTextureCache.delete(url);
+          reject(error);
+        },
+      ));
+    });
+    dirtyTextureCache.set(url, entry);
+    return entry.promise;
+  }
+
+  function releaseDirtyTexture(url) {
+    if (!url || url === currentDirtyUrl || url === preloadedDirtyUrl || url === requestedDirtyUrl) return;
+    const entry = dirtyTextureCache.get(url);
+    if (!entry) return;
+    dirtyTextureCache.delete(url);
+    // Theme transitions are preloaded before release, so this is normally a
+    // decoded texture. If it is still pending, dispose it as soon as it lands.
+    entry.promise.then((texture) => texture.dispose()).catch(() => {});
+  }
 
   // Clean-mask DataTexture: R channel = 0 dirty, 255 clean
   const maskData    = new Uint8Array(MASK_SIZE * MASK_SIZE);
@@ -48,14 +100,19 @@ export function createSurface(scene) {
       cleanMask:    { value: maskTexture },
       dirtySurface: { value: concreteTex },
       cleanSurface: { value: polystyreneTex },
+      outsideSurface: { value: grassTex },
       // Per-level-theme parameters (defaults match today's hardcoded look exactly)
-      tileScale:      { value: 18.0 },
-      dirtyLift:      { value: 0.5 },
-      cleanLift:      { value: 0.8 },
-      dirtyTintBase:  { value: new THREE.Vector3(0.70, 0.92, 0.42) },
-      dirtyTintLine:  { value: new THREE.Vector3(0.88, 1.10, 0.56) },
-      cleanTintBase:  { value: new THREE.Vector3(0.95, 0.90, 0.80) },
-      cleanTintLine:  { value: new THREE.Vector3(0.80, 0.76, 0.68) },
+      tileScale:        { value: 18.0 },
+      cleanTileScale:   { value: 12.0 },
+      outsideTileScale: { value: 13.0 },
+      dirtyLift:        { value: 0.72 },
+      cleanLift:        { value: 1.0 },
+      outsideLift:      { value: 0.95 },
+      dirtyTintBase:    { value: new THREE.Vector3(0.72, 0.64, 0.52) },
+      dirtyTintLine:    { value: new THREE.Vector3(0.88, 0.82, 0.70) },
+      cleanTintBase:    { value: new THREE.Vector3(0.82, 0.86, 0.88) },
+      cleanTintLine:    { value: new THREE.Vector3(0.72, 0.82, 0.86) },
+      outsideTint:      { value: new THREE.Vector3(0.55, 0.72, 0.42) },
       // Level-shape play region: 0=full field (no boundary), 1=ellipse,
       // 2=ring, 3=band, 4=corners. Params packed per-type — see regionSDF().
       regionType:       { value: 0.0 },
@@ -84,13 +141,18 @@ export function createSurface(scene) {
       uniform sampler2D cleanMask;
       uniform sampler2D dirtySurface;
       uniform sampler2D cleanSurface;
+      uniform sampler2D outsideSurface;
       uniform float tileScale;
+      uniform float cleanTileScale;
+      uniform float outsideTileScale;
       uniform float dirtyLift;
       uniform float cleanLift;
+      uniform float outsideLift;
       uniform vec3  dirtyTintBase;
       uniform vec3  dirtyTintLine;
       uniform vec3  cleanTintBase;
       uniform vec3  cleanTintLine;
+      uniform vec3  outsideTint;
       uniform float regionType;
       uniform vec4  regionParams;
       uniform vec3  regionEdgeColor;
@@ -137,14 +199,16 @@ export function createSurface(scene) {
         float major = 1.0 - min(min(Mg.x, Mg.y), 1.0);
         float g = max(minor * 0.4, major * 0.85);
 
-        // Tile textures across the surface in local-space
-        vec2 texUV = local / tileScale;
-        vec3 dirtySample = texture2D(dirtySurface, texUV).rgb;
-        vec3 cleanSample = texture2D(cleanSurface, texUV).rgb;
+        // Each material has its own real-world scale, but all three are locked
+        // to surface-local space so the material boundary stays put while panning.
+        vec3 dirtySample = texture2D(dirtySurface, local / tileScale).rgb;
+        vec3 cleanSample = texture2D(cleanSurface, local / cleanTileScale).rgb;
+        vec3 outsideSample = texture2D(outsideSurface, local / outsideTileScale).rgb;
 
         // Lift shadows in the photographed textures so tinting can't just darken them
         vec3 dirtyLifted = pow(dirtySample, vec3(dirtyLift));
         vec3 cleanLifted = pow(cleanSample, vec3(cleanLift));
+        vec3 outsideLifted = pow(outsideSample, vec3(outsideLift));
 
         // Dirty tint (per level theme)
         vec3 dirtyBase  = clamp(dirtyLifted * dirtyTintBase, 0.0, 1.0);
@@ -154,7 +218,11 @@ export function createSurface(scene) {
         // Clean tint (per level theme)
         vec3 cleanBase  = clamp(cleanLifted * cleanTintBase, 0.0, 1.0);
         vec3 cleanLine  = clamp(cleanLifted * cleanTintLine, 0.0, 1.0);
-        vec3 cleanColor = mix(cleanBase, cleanLine, g * 0.55);
+        vec3 cleanColor = mix(cleanBase, cleanLine, g * 0.28);
+
+        // Organic, matte out-of-bounds material. It deliberately receives no
+        // perspective grid and never samples the clean mask.
+        vec3 outsideColor = clamp(outsideLifted * outsideTint, 0.0, 1.0);
 
         // Sample clean mask
         vec2 maskUV = vec2(
@@ -164,21 +232,19 @@ export function createSurface(scene) {
         float rawClean = texture2D(cleanMask, maskUV).r;
         float clean    = smoothstep(0.28, 0.52, rawClean);
 
-        vec3 color = mix(dirtyColor, cleanColor, clean);
+        vec3 playableColor = mix(dirtyColor, cleanColor, clean);
 
-        // Level play-region boundary: outside the zone always reads as
-        // already-clean scenery (a sidewalk/driveway/etc the player isn't
-        // tasked with), with a crisp line marking where the zone is. Line
-        // width is derived from the screen-space rate of change of sdf
-        // (fwidth), so it stays a thin, consistent few pixels regardless of
-        // the region's size or which shape's (differently-scaled) SDF is
-        // active — no wide blurry falloff that swallows small regions.
+        // Grass owns the non-playable side of the same SDF used by level
+        // spawning. A dark contact seam plus warm trim keeps the boundary
+        // legible over either grass, grime, or fully cleaned polystyrene.
         float sdf = regionSDF(local);
         float aaWidth = max(fwidth(sdf), 0.0005);
         float insideRegion = 1.0 - smoothstep(-aaWidth, aaWidth, sdf);
-        float edgeLine = 1.0 - smoothstep(0.0, aaWidth * 2.5, abs(sdf));
-        color = mix(cleanColor, color, insideRegion);
-        color = mix(color, regionEdgeColor, edgeLine * 0.9);
+        float edgeSeam = 1.0 - smoothstep(aaWidth * 1.2, aaWidth * 4.5, abs(sdf));
+        float edgeLine = 1.0 - smoothstep(0.0, aaWidth * 1.7, abs(sdf));
+        vec3 color = mix(outsideColor, playableColor, insideRegion);
+        color = mix(color, vec3(0.08, 0.10, 0.055), edgeSeam * 0.58);
+        color = mix(color, regionEdgeColor, edgeLine * 0.88);
 
         float fog = smoothstep(fogNear, fogFar, vFogDepth);
         color = mix(color, fogColor, fog);
@@ -207,38 +273,63 @@ export function createSurface(scene) {
       material.uniforms.panOffset.value.set(x, y);
     },
 
-    // Fire-and-forget: warms the browser's HTTP/decode cache for a theme's
-    // textures ahead of time so the later setTheme() swap has no load stutter.
+    // Fire-and-forget: warms the browser's HTTP/decode cache for the next
+    // dirty material. Grass and polystyrene remain resident across all waves.
     preloadTheme(theme) {
-      Promise.all([theme.dirtyTexUrl(), theme.cleanTexUrl()]).then(([dirtyUrl, cleanUrl]) => {
-        loadSurfaceTex(dirtyUrl);
-        if (cleanUrl !== dirtyUrl) loadSurfaceTex(cleanUrl);
-      });
+      theme.dirtyTexUrl().then((dirtyUrl) => {
+        if (dirtyUrl === currentDirtyUrl || dirtyUrl === preloadedDirtyUrl) return;
+        const previousPreload = preloadedDirtyUrl;
+        preloadedDirtyUrl = dirtyUrl;
+        preloadedThemeId = theme.id;
+        releaseDirtyTexture(previousPreload);
+        getDirtyTexture(dirtyUrl).catch((error) => {
+          if (preloadedDirtyUrl === dirtyUrl) {
+            preloadedDirtyUrl = null;
+            preloadedThemeId = null;
+          }
+          console.warn(`Unable to preload surface theme: ${dirtyUrl}`, error);
+        });
+      }).catch((error) => console.warn('Unable to resolve surface theme URL', error));
     },
 
-    // theme: a LEVEL_THEMES entry (see levels.js). Swaps dirty/clean textures
-    // and their tint/lift/tileScale uniforms; disposes the previous textures
-    // to avoid leaking GPU memory across many level transitions.
+    // theme: a LEVEL_THEMES entry (see levels.js). Only grime changes between
+    // levels; the grass outside and white polystyrene underneath stay stable.
     async setTheme(theme) {
-      const [dirtyUrl, cleanUrl] = await Promise.all([theme.dirtyTexUrl(), theme.cleanTexUrl()]);
-      const newDirty = loadSurfaceTex(dirtyUrl);
-      const newClean = dirtyUrl === cleanUrl ? newDirty : loadSurfaceTex(cleanUrl);
+      const requestId = ++requestedThemeId;
+      // Claim a matching preloaded texture synchronously, before the dynamic
+      // URL import yields and the following wave can replace the preload slot.
+      requestedDirtyUrl = preloadedThemeId === theme.id ? preloadedDirtyUrl : null;
+      try {
+        const dirtyUrl = await theme.dirtyTexUrl();
+        if (requestId !== requestedThemeId) return;
+        requestedDirtyUrl = dirtyUrl;
+        const newDirty = await getDirtyTexture(dirtyUrl);
+        if (requestId !== requestedThemeId) {
+          if (dirtyUrl !== preloadedDirtyUrl) releaseDirtyTexture(dirtyUrl);
+          return;
+        }
 
-      const u = material.uniforms;
-      const oldDirty = u.dirtySurface.value;
-      const oldClean = u.cleanSurface.value;
-      u.dirtySurface.value = newDirty;
-      u.cleanSurface.value = newClean;
-      if (oldDirty !== newDirty && oldDirty !== newClean) oldDirty.dispose();
-      if (oldClean !== newDirty && oldClean !== newClean && oldClean !== oldDirty) oldClean.dispose();
+        const u = material.uniforms;
+        const oldDirtyUrl = currentDirtyUrl;
+        currentDirtyUrl = dirtyUrl;
+        u.dirtySurface.value = newDirty;
+        if (preloadedDirtyUrl === dirtyUrl) {
+          preloadedDirtyUrl = null;
+          preloadedThemeId = null;
+        }
+        requestedDirtyUrl = null;
+        releaseDirtyTexture(oldDirtyUrl);
 
-      u.tileScale.value = theme.tileScale;
-      u.dirtyLift.value = theme.dirtyLift;
-      u.cleanLift.value = theme.cleanLift;
-      u.dirtyTintBase.value.fromArray(theme.dirtyTintBase);
-      u.dirtyTintLine.value.fromArray(theme.dirtyTintLine);
-      u.cleanTintBase.value.fromArray(theme.cleanTintBase);
-      u.cleanTintLine.value.fromArray(theme.cleanTintLine);
+        u.tileScale.value = theme.tileScale;
+        u.dirtyLift.value = theme.dirtyLift;
+        u.dirtyTintBase.value.fromArray(theme.dirtyTintBase);
+        u.dirtyTintLine.value.fromArray(theme.dirtyTintLine);
+      } catch (error) {
+        if (requestId === requestedThemeId) {
+          requestedDirtyUrl = null;
+          console.warn(`Keeping the current surface after a theme load failed: ${theme.name}`, error);
+        }
+      }
     },
 
     // region: a LEVEL_SHAPES entry's `region` descriptor (see levels.js).

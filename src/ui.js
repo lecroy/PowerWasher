@@ -1,5 +1,89 @@
+import './ui.css';
+
+const ICONS = {
+  pressure: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M13.2 2 6.8 12h5l-1 10L17.2 11h-5l1-9Z" />
+    </svg>`,
+  nozzle: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 8h8.5l4 4-4 4H3" />
+      <path d="M16.5 8.5 21 6M17.5 12H22M16.5 15.5 21 18" />
+      <path d="M6 8v8" />
+    </svg>`,
+  pointer: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M8 11V6a4 4 0 0 1 8 0v5" />
+      <path d="M8 9H6.8A2.8 2.8 0 0 0 4 11.8V14a8 8 0 0 0 8 8h.5a7.5 7.5 0 0 0 7.5-7.5V11a2 2 0 0 0-4 0v-1a2 2 0 0 0-4 0V9a2 2 0 0 0-4 0" />
+    </svg>`,
+  restart: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 5v6h6" />
+      <path d="M5.5 10.5A7.5 7.5 0 1 1 6.8 18" />
+    </svg>`,
+  next: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 12h13" />
+      <path d="m14 7 5 5-5 5" />
+    </svg>`,
+};
+
+const COMBO_COLORS = [
+  '#6de2f5',
+  '#6de2f5',
+  '#86f4c1',
+  '#b8f28b',
+  '#ffc85a',
+  '#ffad4f',
+  '#ff8b43',
+  '#ff735f',
+  '#fff2cf',
+];
+
+const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+
+function element(tag, { id, className, text } = {}) {
+  const node = document.createElement(tag);
+  if (id) node.id = id;
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function icon(name) {
+  const node = element('span', { className: 'hud-icon' });
+  node.innerHTML = ICONS[name];
+  node.setAttribute('aria-hidden', 'true');
+  return node;
+}
+
+function formatScore(value) {
+  return String(Math.max(0, Math.round(value))).padStart(6, '0');
+}
+
+function readStoredInt(key, fallback) {
+  try {
+    const value = parseInt(localStorage.getItem(key) || '', 10);
+    return Number.isFinite(value) ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStoredValue(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    // Storage can be denied by browser policy. Progress remains session-local.
+  }
+}
+
 export class UI {
-  constructor() {
+  constructor({ onResetProgress = null, onNextLevel = null } = {}) {
+    this._onResetProgress = typeof onResetProgress === 'function'
+      ? onResetProgress
+      : null;
+    this._onNextLevel = typeof onNextLevel === 'function' ? onNextLevel : null;
     this.score = 0;
     this._displayScore = 0;
     this.combo = 0;
@@ -14,586 +98,418 @@ export class UI {
     this._maxCombo = 0;
     this._hitsThisWave = 0;
 
-    // Power Jet state
-    this._powerBuildup  = 0;
-    this._powerActive   = false;
-    this._powerTimer    = 0;
-    this._powerTime     = 0;
+    // Pressure Surge state. Gameplay reads this through powerActive.
+    this._powerBuildup = 0;
+    this._powerActive = false;
+    this._powerTimer = 0;
+    this._powerTime = 0;
     this.POWER_THRESHOLD = 4.0;
-    this.POWER_DURATION  = 6.0;
+    this.POWER_DURATION = 6.0;
 
-    // Best scores (persisted)
-    this.highScore = parseInt(localStorage.getItem('pw_highScore') || '0', 10);
-    this.highWave  = parseInt(localStorage.getItem('pw_highWave')  || '1', 10);
+    this.highScore = readStoredInt('pw_highScore', 0);
+    this.highWave = readStoredInt('pw_highWave', 1);
+    this.pressureUnlockScore = readStoredInt('pw_pressureUnlockScore', this.highScore);
+    this._nozzleProgressSignature = '';
 
-    const style = document.createElement('style');
-    style.textContent = `
-      * { box-sizing: border-box; }
-      #ui {
-        position: fixed;
-        top: 0; left: 0; right: 0;
-        z-index: 20;
-        pointer-events: none;
-        user-select: none;
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        padding: 14px 18px;
-        font-family: 'Arial Black', 'Segoe UI', sans-serif;
-      }
+    this._removeStaleUI();
+    this._buildHud();
+    this._buildOverlays();
+    this._renderObjective();
+    this._setPowerPresentation('idle', 0, 'HOLD ×8 TO PRIME');
+  }
 
-      /* ── Left cluster: score + combo ─────────────────────── */
-      #hud-left { display: flex; flex-direction: column; gap: 6px; min-width: 180px; }
-
-      #score {
-        color: #e8f4ff;
-        font-size: 30px;
-        letter-spacing: 2px;
-        text-shadow: 0 2px 12px rgba(80,180,255,0.7);
-        transition: transform 0.08s cubic-bezier(0.175,0.885,0.32,1.6);
-        white-space: nowrap;
-      }
-      #score.pulse { transform: scale(1.18); }
-
-      #combo-display {
-        font-size: 18px;
-        letter-spacing: 1px;
-        height: 24px;
-        opacity: 0;
-        transition: opacity 0.15s;
-        white-space: nowrap;
-        color: #7fdcff;
-      }
-
-      #combo-bar-wrap {
-        width: 160px;
-        height: 4px;
-        background: rgba(255,255,255,0.1);
-        border-radius: 2px;
-        overflow: hidden;
-      }
-      #combo-bar {
-        height: 100%;
-        border-radius: 2px;
-        width: 100%;
-        transform-origin: left;
-        transition: background 0.2s;
-        background: #7fdcff;
-      }
-
-      /* ── Nozzle tier + progress-to-next-unlock ───────────── */
-      #nozzle-tier {
-        font-size: 15px;
-        letter-spacing: 1px;
-        white-space: nowrap;
-        color: #ffe066;
-        text-shadow: 0 0 8px rgba(255,224,102,0.6);
-      }
-      #nozzle-progress-wrap {
-        width: 160px;
-        height: 4px;
-        background: rgba(255,255,255,0.1);
-        border-radius: 2px;
-        overflow: hidden;
-      }
-      #nozzle-progress {
-        height: 100%;
-        border-radius: 2px;
-        width: 0%;
-        transition: width 0.2s;
-        background: linear-gradient(90deg, #ffe066, #ff8800);
-      }
-
-      /* ── Nozzle shape (streak-earned, at risk) + streak counter ────── */
-      #shape-display {
-        font-size: 14px;
-        letter-spacing: 1px;
-        white-space: nowrap;
-        color: #7fffd4;
-        text-shadow: 0 0 8px rgba(127,255,212,0.6);
-      }
-      #streak-display {
-        font-size: 13px;
-        letter-spacing: 1px;
-        white-space: nowrap;
-        color: rgba(255,180,80,0.9);
-      }
-
-      /* ── Level-clear stars / near-miss / streak lines ────────────────── */
-      .clean-stars {
-        font-size: 26px;
-        letter-spacing: 4px;
-        color: #ffe066;
-        text-shadow: 0 0 12px rgba(255,224,102,0.8);
-      }
-      .clean-near-miss {
-        font-size: 14px;
-        color: rgba(255,220,180,0.85);
-      }
-      .clean-streak {
-        font-size: 16px;
-        color: #ff9a44;
-        text-shadow: 0 0 10px rgba(255,154,68,0.6);
-      }
-
-      /* ── Right cluster: wave + progress ──────────────────── */
-      #hud-right {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        gap: 8px;
-      }
-
-      #wave-label {
-        color: rgba(200,230,255,0.7);
-        font-size: 13px;
-        letter-spacing: 3px;
-        text-transform: uppercase;
-      }
-      #wave-number {
-        color: #e8f4ff;
-        font-size: 30px;
-        letter-spacing: 2px;
-        text-shadow: 0 2px 12px rgba(80,180,255,0.7);
-        text-align: right;
-      }
-
-      #pieces-pips {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-        gap: 3px;
-        max-width: 180px;
-      }
-      .pip {
-        width: 7px; height: 7px;
-        border-radius: 1px;
-        background: rgba(120,200,255,0.55);
-        transition: background 0.15s, transform 0.15s;
-      }
-      .pip.cleared {
-        background: rgba(120,200,255,0.12);
-        transform: scale(0.6);
-      }
-
-      /* ── Score popups ────────────────────────────────────── */
-      .score-popup {
-        position: fixed;
-        z-index: 30;
-        pointer-events: none;
-        font-family: 'Arial Black', sans-serif;
-        font-size: 22px;
-        font-weight: 900;
-        text-shadow: 0 0 10px currentColor, 0 2px 4px rgba(0,0,0,0.8);
-        will-change: transform, opacity;
-        user-select: none;
-        color: #ffffff;
-        transform: translate(-50%, -50%);
-        animation: popIn 0.12s cubic-bezier(0.175,0.885,0.32,1.8) forwards;
-      }
-      .score-popup[data-tier="3"] { color: #ffdd44; font-size: 26px; }
-      .score-popup[data-tier="5"] { color: #ff8800; font-size: 30px; }
-      .score-popup[data-tier="8"] { color: #ff44cc; font-size: 34px; }
-      @keyframes popIn {
-        from { transform: translate(-50%,-50%) scale(0.2); }
-        to   { transform: translate(-50%,-50%) scale(1.0); }
-      }
-
-      /* ── Power Jet buildup bar ──────────────────────────── */
-      #power-bar-wrap {
-        width: 160px;
-        height: 3px;
-        background: rgba(255,255,255,0.08);
-        border-radius: 2px;
-        overflow: hidden;
-        opacity: 0;
-        transition: opacity 0.2s;
-      }
-      #power-bar-wrap.visible { opacity: 1; }
-      #power-bar {
-        height: 100%;
-        width: 0%;
-        border-radius: 2px;
-        background: linear-gradient(90deg, #ff44cc, #ffcc00, #44ffcc);
-      }
-
-      /* ── Power Jet active label ─────────────────────────── */
-      #power-label {
-        font-size: 16px;
-        letter-spacing: 4px;
-        height: 20px;
-        opacity: 0;
-        transition: opacity 0.2s;
-        white-space: nowrap;
-        text-transform: uppercase;
-        color: #ffffff;
-        text-shadow: 0 0 12px #ff44cc, 0 0 24px #ff44cc;
-        animation: powerPulse 0.5s ease-in-out infinite alternate;
-      }
-      #power-label.visible { opacity: 1; }
-      @keyframes powerPulse {
-        from { text-shadow: 0 0 12px #ff44cc, 0 0 24px #ff44cc; }
-        to   { text-shadow: 0 0 20px #ffcc00, 0 0 40px #44ffcc; }
-      }
-
-      /* ── Screen-edge Power Jet glow ──────────────────────── */
-      #power-glow {
-        position: fixed;
-        inset: 0;
-        pointer-events: none;
-        z-index: 15;
-        opacity: 0;
-        transition: opacity 0.4s;
-      }
-
-      /* ── High score ─────────────────────────────────────── */
-      #high-score {
-        color: rgba(200,230,255,0.45);
-        font-size: 12px;
-        letter-spacing: 2px;
-        white-space: nowrap;
-        margin-top: 2px;
-      }
-
-      /* ── Title screen ───────────────────────────────────── */
-      #title-screen {
-        position: fixed;
-        inset: 0;
-        z-index: 50;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        background: radial-gradient(ellipse at 50% 60%, rgba(40,150,180,0.85) 0%, rgba(10,55,40,0.93) 100%);
-        pointer-events: none;
-        transition: opacity 0.6s ease;
-      }
-      #title-screen.hidden { opacity: 0; }
-      #title-name {
-        font-family: 'Arial Black', sans-serif;
-        font-size: 72px;
-        font-weight: 900;
-        letter-spacing: 8px;
-        color: #aef3ff;
-        text-shadow: 0 0 40px rgba(90,220,255,1), 0 0 80px rgba(90,220,255,0.5);
-        text-transform: uppercase;
-        margin-bottom: 20px;
-      }
-      #title-prompt {
-        font-family: 'Arial Black', sans-serif;
-        font-size: 22px;
-        letter-spacing: 5px;
-        color: rgba(200,240,255,0.7);
-        text-transform: uppercase;
-        animation: titlePulse 1.4s ease-in-out infinite;
-      }
-      @keyframes titlePulse {
-        0%, 100% { opacity: 0.5; }
-        50%       { opacity: 1.0; }
-      }
-
-      /* ── Clean / wave-complete overlay ───────────────────── */
-      #clean-message {
-        position: fixed;
-        top: 50%; left: 50%;
-        transform: translate(-50%,-50%) scale(0);
-        z-index: 40;
-        pointer-events: none;
-        text-align: center;
-        transition: transform 0.4s cubic-bezier(0.175,0.885,0.32,1.8), opacity 0.3s;
-        opacity: 0;
-      }
-      #clean-message.visible {
-        transform: translate(-50%,-50%) scale(1.0);
-        opacity: 1;
-      }
-      #clean-title {
-        color: #aef3ff;
-        font-family: 'Arial Black', sans-serif;
-        font-size: 52px;
-        font-weight: 900;
-        letter-spacing: 4px;
-        text-shadow: 0 0 30px rgba(90,220,255,0.95), 0 0 60px rgba(90,220,255,0.5);
-        white-space: nowrap;
-      }
-      #clean-stats {
-        margin-top: 12px;
-        color: rgba(200,240,255,0.85);
-        font-family: 'Arial Black', sans-serif;
-        font-size: 18px;
-        letter-spacing: 2px;
-        line-height: 1.8;
-        text-shadow: 0 0 10px rgba(90,220,255,0.6);
-      }
-
-      /* ── Upgrade unlocked overlay ─────────────────────────── */
-      /* Offset above center so it never overlaps the wave-clear banner. */
-      #upgrade-message {
-        position: fixed;
-        top: 22%; left: 50%;
-        transform: translate(-50%,-50%) scale(0);
-        z-index: 41;
-        pointer-events: none;
-        text-align: center;
-        transition: transform 0.35s cubic-bezier(0.175,0.885,0.32,1.8), opacity 0.3s;
-        opacity: 0;
-      }
-      #upgrade-message.visible {
-        transform: translate(-50%,-50%) scale(1.0);
-        opacity: 1;
-      }
-      #upgrade-title {
-        color: #ffe066;
-        font-family: 'Arial Black', sans-serif;
-        font-size: 36px;
-        font-weight: 900;
-        letter-spacing: 3px;
-        text-shadow: 0 0 24px rgba(255,224,102,0.95), 0 0 48px rgba(255,136,0,0.5);
-        white-space: nowrap;
-      }
-      #upgrade-stats {
-        margin-top: 8px;
-        color: rgba(255,240,210,0.9);
-        font-family: 'Arial Black', sans-serif;
-        font-size: 20px;
-        letter-spacing: 2px;
-        text-shadow: 0 0 10px rgba(255,224,102,0.6);
-      }
-    `;
-    document.head.appendChild(style);
-
-    // Restyle existing #ui div or create it
-    let uiDiv = document.getElementById('ui');
-    if (!uiDiv) {
-      uiDiv = document.createElement('div');
-      uiDiv.id = 'ui';
-      document.body.appendChild(uiDiv);
+  _removeStaleUI() {
+    for (const id of ['clean-message', 'power-glow', 'upgrade-message', 'title-screen']) {
+      document.getElementById(id)?.remove();
     }
-    uiDiv.innerHTML = '';
+  }
 
-    // Left cluster
-    const left = document.createElement('div');
-    left.id = 'hud-left';
+  _buildHud() {
+    let uiRoot = document.getElementById('ui');
+    if (!uiRoot) {
+      uiRoot = element('div', { id: 'ui' });
+      document.body.appendChild(uiRoot);
+    }
+    uiRoot.innerHTML = '';
+    this._uiRoot = uiRoot;
 
-    this.scoreEl = document.createElement('div');
-    this.scoreEl.id = 'score';
-    this.scoreEl.textContent = 'SCORE 0';
-    left.appendChild(this.scoreEl);
+    // Low-emphasis test utility: kept separate from the gameplay HUD so it
+    // cannot compete with objective and loadout information.
+    this._newPlayerButton = element('button', { id: 'new-player-button' });
+    this._newPlayerButton.type = 'button';
+    this._newPlayerButton.title = 'Reset all progress and start as a new player';
+    this._newPlayerButton.setAttribute('aria-label', 'Reset all progress and start as a new player');
+    this._newPlayerButton.append(icon('restart'), element('span', { text: 'RESET ALL' }));
 
-    this.comboEl = document.createElement('div');
-    this.comboEl.id = 'combo-display';
-    left.appendChild(this.comboEl);
+    // The game starts the sprayer from window.pointerdown. Let pointerup keep
+    // bubbling so it can always stop an already-active spray after a drag.
+    this._newPlayerButton.addEventListener('pointerdown', (event) => event.stopPropagation());
+    this._newPlayerButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this._newPlayerButton.disabled = true;
+      this._newPlayerButton.setAttribute('aria-busy', 'true');
+      this._onResetProgress?.();
+    });
+    uiRoot.appendChild(this._newPlayerButton);
 
-    const barWrap = document.createElement('div');
-    barWrap.id = 'combo-bar-wrap';
-    this.comboBar = document.createElement('div');
-    this.comboBar.id = 'combo-bar';
-    barWrap.appendChild(this.comboBar);
-    left.appendChild(barWrap);
+    const frame = element('div', { id: 'hud-frame' });
+    frame.classList.add('under-title');
+    this._hudFrameEl = frame;
+    const main = element('div', { id: 'hud-main' });
 
-    // Nozzle tier label + progress-to-next-unlock bar
-    this._nozzleTierEl = document.createElement('div');
-    this._nozzleTierEl.id = 'nozzle-tier';
-    left.appendChild(this._nozzleTierEl);
+    // Pressure Surge rail: always visible so the activation rule is learnable.
+    this._powerModuleEl = element('div', { id: 'power-module' });
+    this._powerModuleEl.setAttribute('role', 'progressbar');
+    this._powerModuleEl.setAttribute('aria-label', 'Pressure Surge charge');
+    this._powerModuleEl.setAttribute('aria-valuemin', '0');
+    this._powerModuleEl.setAttribute('aria-valuemax', '100');
 
-    const nozzleBarWrap = document.createElement('div');
-    nozzleBarWrap.id = 'nozzle-progress-wrap';
-    this._nozzleProgressEl = document.createElement('div');
-    this._nozzleProgressEl.id = 'nozzle-progress';
-    nozzleBarWrap.appendChild(this._nozzleProgressEl);
-    left.appendChild(nozzleBarWrap);
-
-    // Nozzle shape (streak-earned) + streak counter
-    this._shapeEl = document.createElement('div');
-    this._shapeEl.id = 'shape-display';
-    left.appendChild(this._shapeEl);
-
-    this._streakEl = document.createElement('div');
-    this._streakEl.id = 'streak-display';
-    left.appendChild(this._streakEl);
-
-    // Power Jet buildup bar
-    this._powerBarWrap = document.createElement('div');
-    this._powerBarWrap.id = 'power-bar-wrap';
-    this._powerBarEl = document.createElement('div');
-    this._powerBarEl.id = 'power-bar';
+    const powerTitle = element('div', { id: 'power-title' });
+    powerTitle.append(icon('pressure'), document.createTextNode('PRESSURE SURGE'));
+    this._powerBarWrap = element('div', { id: 'power-bar-wrap' });
+    this._powerBarEl = element('div', { id: 'power-bar' });
     this._powerBarWrap.appendChild(this._powerBarEl);
-    left.appendChild(this._powerBarWrap);
+    this._powerStatusEl = element('div', { id: 'power-status', text: 'HOLD ×8 TO PRIME' });
+    this._powerModuleEl.append(powerTitle, this._powerBarWrap, this._powerStatusEl);
+    frame.appendChild(this._powerModuleEl);
 
-    // Power Jet label
-    this._powerLabelEl = document.createElement('div');
-    this._powerLabelEl.id = 'power-label';
-    this._powerLabelEl.textContent = '⚡ POWER JET ⚡';
-    left.appendChild(this._powerLabelEl);
+    // Left wing: score and short-horizon combo chain.
+    const scorePod = element('section', { id: 'hud-score-pod', className: 'hud-pod' });
+    scorePod.setAttribute('aria-label', 'Score and combo');
+    const scoreHeading = element('div', { className: 'module-heading' });
+    scoreHeading.appendChild(element('div', { className: 'hud-kicker', text: 'RUN SCORE' }));
+    this._highScoreEl = element('div', {
+      id: 'high-score',
+      text: this.highScore > 0 ? `BEST ${this.highScore.toLocaleString()}` : 'BEST —',
+    });
+    scoreHeading.appendChild(this._highScoreEl);
 
-    // High score
-    this._highScoreEl = document.createElement('div');
-    this._highScoreEl.id = 'high-score';
-    this._highScoreEl.textContent = this.highScore > 0 ? `BEST ${this.highScore.toLocaleString()}` : '';
-    left.appendChild(this._highScoreEl);
+    this.scoreEl = element('div', {
+      id: 'score-value',
+      className: 'hud-fixed-number',
+      text: formatScore(0),
+    });
+    this.scoreEl.setAttribute('aria-label', 'Score 0');
 
-    uiDiv.appendChild(left);
+    this.comboEl = element('div', { id: 'combo-module' });
+    this.comboEl.style.setProperty('--combo-color', COMBO_COLORS[1]);
+    this.comboEl.appendChild(element('div', { id: 'combo-label', text: 'CHAIN' }));
+    this._comboValueEl = element('div', {
+      id: 'combo-multiplier',
+      className: 'hud-fixed-number',
+      text: '×1',
+    });
+    this.comboEl.appendChild(this._comboValueEl);
+    const comboBarWrap = element('div', { id: 'combo-bar-wrap' });
+    comboBarWrap.setAttribute('role', 'progressbar');
+    comboBarWrap.setAttribute('aria-label', 'Combo time remaining');
+    comboBarWrap.setAttribute('aria-valuemin', '0');
+    comboBarWrap.setAttribute('aria-valuemax', '100');
+    this.comboBar = element('div', { id: 'combo-bar' });
+    comboBarWrap.appendChild(this.comboBar);
+    this._comboBarWrap = comboBarWrap;
+    this.comboEl.appendChild(comboBarWrap);
+    scorePod.append(scoreHeading, this.scoreEl, this.comboEl);
 
-    // Right cluster
-    const right = document.createElement('div');
-    right.id = 'hud-right';
+    // Center bridge: wave identity and debris objective.
+    const objectivePod = element('section', { id: 'hud-objective-pod', className: 'hud-pod' });
+    objectivePod.setAttribute('aria-label', 'Current wave objective');
+    const objectiveHeading = element('div', { id: 'objective-heading' });
+    const waveLockup = element('div', { id: 'wave-lockup' });
+    waveLockup.appendChild(element('div', { id: 'wave-label', text: 'WAVE' }));
+    this.waveEl = element('div', {
+      id: 'wave-number',
+      className: 'hud-fixed-number',
+      text: '01',
+    });
+    waveLockup.appendChild(this.waveEl);
 
-    const waveLabel = document.createElement('div');
-    waveLabel.id = 'wave-label';
-    waveLabel.textContent = 'WAVE';
-    right.appendChild(waveLabel);
+    const missionLockup = element('div', { id: 'mission-lockup' });
+    this._levelNameEl = element('div', { id: 'level-name', text: 'ACTIVE SURFACE' });
+    this._zoneNameEl = element('div', { id: 'zone-name', text: 'MARKED BOUNDARY' });
+    missionLockup.append(this._levelNameEl, this._zoneNameEl);
+    this._clearanceEl = element('div', {
+      id: 'clearance-percent',
+      className: 'hud-fixed-number',
+      text: '0%',
+    });
+    objectiveHeading.append(waveLockup, missionLockup, this._clearanceEl);
 
-    this.waveEl = document.createElement('div');
-    this.waveEl.id = 'wave-number';
-    this.waveEl.textContent = '01';
-    right.appendChild(this.waveEl);
+    this._objectiveProgressWrap = element('div', { id: 'objective-progress-wrap' });
+    this._objectiveProgressWrap.setAttribute('role', 'progressbar');
+    this._objectiveProgressWrap.setAttribute('aria-label', 'Debris clearance');
+    this._objectiveProgressWrap.setAttribute('aria-valuemin', '0');
+    this._objectiveProgressWrap.setAttribute('aria-valuemax', '100');
+    this._objectiveProgressEl = element('div', { id: 'objective-progress' });
+    this._objectiveProgressWrap.appendChild(this._objectiveProgressEl);
 
-    this.pipsEl = document.createElement('div');
-    this.pipsEl.id = 'pieces-pips';
-    right.appendChild(this.pipsEl);
+    const objectiveMeta = element('div', { id: 'objective-meta' });
+    objectiveMeta.appendChild(element('span', { text: 'DEBRIS CLEARANCE' }));
+    this._remainingTargetsEl = element('span', {
+      id: 'remaining-targets',
+      className: 'hud-fixed-number',
+      text: '00 ACTIVE',
+    });
+    objectiveMeta.appendChild(this._remainingTargetsEl);
+    objectivePod.append(objectiveHeading, this._objectiveProgressWrap, objectiveMeta);
 
-    uiDiv.appendChild(right);
+    // Right wing: permanent pressure tier, streak-earned pattern and guards.
+    const loadoutPod = element('section', { id: 'hud-loadout-pod', className: 'hud-pod' });
+    loadoutPod.setAttribute('aria-label', 'Sprayer loadout and win streak');
+    const loadoutHeading = element('div', { id: 'loadout-heading', className: 'module-heading' });
+    const nozzleMark = element('div', { id: 'nozzle-mark' });
+    nozzleMark.appendChild(icon('nozzle'));
+    const nozzleCopy = element('div', { id: 'nozzle-copy' });
+    this._nozzleTierEl = element('div', { id: 'nozzle-tier', text: 'TRICKLE' });
+    this._shapeEl = element('div', { id: 'shape-display', text: 'SPRAY / STANDARD' });
+    nozzleCopy.append(this._nozzleTierEl, this._shapeEl);
+    nozzleMark.appendChild(nozzleCopy);
+    this._nozzleMarkEl = element('div', { id: 'nozzle-mk', text: 'MK I' });
+    loadoutHeading.append(nozzleMark, this._nozzleMarkEl);
 
-    // Clean message overlay
-    this.cleanEl = document.createElement('div');
-    this.cleanEl.id = 'clean-message';
-    this.cleanTitle = document.createElement('div');
-    this.cleanTitle.id = 'clean-title';
-    this.cleanStats = document.createElement('div');
-    this.cleanStats.id = 'clean-stats';
-    this.cleanEl.appendChild(this.cleanTitle);
-    this.cleanEl.appendChild(this.cleanStats);
+    const nozzleProgressMeta = element('div', { id: 'nozzle-progress-meta' });
+    this._nozzleProgressLabelEl = element('span', {
+      id: 'nozzle-progress-label',
+      text: 'PRESSURE CALIBRATION',
+    });
+    this._nozzleProgressValueEl = element('span', {
+      id: 'nozzle-progress-value',
+      className: 'hud-fixed-number',
+      text: '0%',
+    });
+    nozzleProgressMeta.append(this._nozzleProgressLabelEl, this._nozzleProgressValueEl);
+    this._nozzleProgressWrap = element('div', { id: 'nozzle-progress-wrap' });
+    this._nozzleProgressWrap.setAttribute('role', 'progressbar');
+    this._nozzleProgressWrap.setAttribute('aria-label', 'Progress to next pressure tier');
+    this._nozzleProgressWrap.setAttribute('aria-valuemin', '0');
+    this._nozzleProgressWrap.setAttribute('aria-valuemax', '100');
+    this._nozzleProgressEl = element('div', { id: 'nozzle-progress' });
+    this._nozzleProgressWrap.appendChild(this._nozzleProgressEl);
+
+    const loadoutFooter = element('div', { id: 'loadout-footer' });
+    this._streakEl = element('div', { id: 'streak-display' });
+    this._streakEl.appendChild(document.createTextNode('WIN STREAK'));
+    this._streakValueEl = element('span', {
+      id: 'streak-value',
+      className: 'hud-fixed-number',
+      text: '00',
+    });
+    this._streakEl.appendChild(this._streakValueEl);
+
+    this._shieldDisplayEl = element('div', { id: 'shield-display' });
+    this._shieldDisplayEl.appendChild(element('span', { text: 'STREAK GUARD' }));
+    this._shieldPipsEl = element('div', { id: 'shield-pips' });
+    for (let i = 0; i < 2; i++) {
+      this._shieldPipsEl.appendChild(element('span', { className: 'shield-pip' }));
+    }
+    this._shieldDisplayEl.appendChild(this._shieldPipsEl);
+    loadoutFooter.append(this._streakEl, this._shieldDisplayEl);
+    loadoutPod.append(
+      loadoutHeading,
+      nozzleProgressMeta,
+      this._nozzleProgressWrap,
+      loadoutFooter,
+    );
+
+    main.append(scorePod, objectivePod, loadoutPod);
+    frame.appendChild(main);
+    uiRoot.appendChild(frame);
+  }
+
+  _buildOverlays() {
+    this.cleanEl = element('div', { id: 'clean-message' });
+    this.cleanEl.setAttribute('role', 'dialog');
+    this.cleanEl.setAttribute('aria-modal', 'true');
+    this.cleanEl.setAttribute('aria-labelledby', 'clean-title');
+    this.cleanEl.setAttribute('aria-describedby', 'clean-stats');
+    this.cleanEl.setAttribute('aria-hidden', 'true');
+    this.cleanTitle = element('div', { id: 'clean-title' });
+    this.cleanStats = element('div', { id: 'clean-stats' });
+    const cleanActions = element('div', { id: 'clean-actions' });
+    this._cleanNextButton = element('button', { id: 'clean-next-button' });
+    this._cleanNextButton.type = 'button';
+    this._cleanNextButton.disabled = true;
+    this._cleanNextLabel = element('span', { text: 'NEXT LEVEL' });
+    this._cleanNextButton.append(this._cleanNextLabel, icon('next'));
+    this._cleanNextButton.addEventListener('pointerdown', (event) => event.stopPropagation());
+    this._cleanNextButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!this._onNextLevel) return;
+      this._cleanNextButton.disabled = true;
+      this._cleanNextButton.setAttribute('aria-busy', 'true');
+      this._onNextLevel();
+    });
+    this.cleanEl.addEventListener('keydown', (event) => {
+      if (event.key !== 'Tab') return;
+      event.preventDefault();
+      this._cleanNextButton.focus({ preventScroll: true });
+    });
+    cleanActions.appendChild(this._cleanNextButton);
+    this.cleanEl.append(this.cleanTitle, this.cleanStats, cleanActions);
     document.body.appendChild(this.cleanEl);
+    this._cleanRevealFrame = null;
 
-    // Power Jet glow overlay
-    this._powerGlowEl = document.createElement('div');
-    this._powerGlowEl.id = 'power-glow';
+    this._powerGlowEl = element('div', { id: 'power-glow' });
     document.body.appendChild(this._powerGlowEl);
 
-    // Upgrade unlocked overlay
-    this._upgradeEl = document.createElement('div');
-    this._upgradeEl.id = 'upgrade-message';
-    this._upgradeTitleEl = document.createElement('div');
-    this._upgradeTitleEl.id = 'upgrade-title';
-    this._upgradeStatsEl = document.createElement('div');
-    this._upgradeStatsEl.id = 'upgrade-stats';
-    this._upgradeEl.appendChild(this._upgradeTitleEl);
-    this._upgradeEl.appendChild(this._upgradeStatsEl);
+    this._upgradeEl = element('div', { id: 'upgrade-message' });
+    this._upgradeTitleEl = element('div', { id: 'upgrade-title' });
+    this._upgradeStatsEl = element('div', { id: 'upgrade-stats' });
+    this._upgradeEl.append(this._upgradeTitleEl, this._upgradeStatsEl);
     document.body.appendChild(this._upgradeEl);
     this._upgradeHideTimer = null;
 
-    // Title screen
-    this._titleEl = document.createElement('div');
-    this._titleEl.id = 'title-screen';
-    const titleName = document.createElement('div');
-    titleName.id = 'title-name';
-    titleName.textContent = 'PowerWasher';
-    const titlePrompt = document.createElement('div');
-    titlePrompt.id = 'title-prompt';
-    titlePrompt.textContent = 'Hold to wash';
-    this._titleEl.appendChild(titleName);
-    this._titleEl.appendChild(titlePrompt);
+    this._titleEl = element('div', { id: 'title-screen' });
+    const titleEmblem = element('div', { id: 'title-emblem' });
+    titleEmblem.appendChild(icon('nozzle'));
+    const titleKicker = element('div', {
+      id: 'title-kicker',
+      text: 'HIGH-PRESSURE CLEANING UNIT',
+    });
+    const titleName = element('div', { id: 'title-name' });
+    titleName.innerHTML = 'POWER<span>WASHER</span>';
+    const titleSubtitle = element('div', {
+      id: 'title-subtitle',
+      text: 'CLEAR THE MARKED SURFACE · BREAK DEBRIS · BUILD PRESSURE',
+    });
+    const titlePrompt = element('div', { id: 'title-prompt' });
+    titlePrompt.append(icon('pointer'), document.createTextNode('HOLD TO ENGAGE'));
+    this._titleEl.append(titleEmblem, titleKicker, titleName, titleSubtitle, titlePrompt);
     document.body.appendChild(this._titleEl);
     this._titleVisible = true;
   }
 
-  startWave(waveNumber, totalPieces) {
+  startWave(waveNumber, totalPieces, context = {}) {
     this._waveNumber = waveNumber;
-    this._totalPieces = totalPieces;
-    this._remaining = totalPieces;
+    this._totalPieces = Math.max(0, totalPieces);
+    this._remaining = Math.max(0, totalPieces);
     this._waveStartScore = this.score;
     this._waveStartTime = performance.now();
     this._maxCombo = 0;
     this._hitsThisWave = 0;
 
     this.waveEl.textContent = String(waveNumber).padStart(2, '0');
-    this._rebuildPips(totalPieces);
+    this._levelNameEl.textContent = context.levelName || 'ACTIVE SURFACE';
+    this._zoneNameEl.textContent = context.zoneLabel || (context.zoneName
+      ? `${context.zoneName} BOUNDARY`
+      : 'MARKED BOUNDARY');
+    this._renderObjective();
   }
 
-  _rebuildPips(count) {
-    this.pipsEl.innerHTML = '';
-    const show = Math.min(count, 40); // cap visual pips at 40
-    for (let i = 0; i < show; i++) {
-      const pip = document.createElement('div');
-      pip.className = 'pip';
-      this.pipsEl.appendChild(pip);
-    }
+  // Keeps the objective honest when streamed debris or split clusters change
+  // the number of active targets after the wave's initial spawn.
+  syncTargets(remaining) {
+    const active = Math.max(0, Math.floor(remaining));
+    const totalPieces = Math.max(this._totalPieces, active + this._hitsThisWave);
+    if (active === this._remaining && totalPieces === this._totalPieces) return;
+    this._remaining = active;
+    this._totalPieces = totalPieces;
+    this._renderObjective();
   }
 
   clearPip() {
     this._remaining = Math.max(0, this._remaining - 1);
     this._hitsThisWave++;
-    // Mark the last uncleared pip
-    const pips = this.pipsEl.querySelectorAll('.pip:not(.cleared)');
-    if (pips.length > 0) pips[pips.length - 1].classList.add('cleared');
+    this._totalPieces = Math.max(this._totalPieces, this._remaining + this._hitsThisWave);
+    this._renderObjective();
+  }
+
+  _renderObjective() {
+    const complete = this._totalPieces > 0 && this._remaining === 0;
+    const denominator = Math.max(1, this._totalPieces);
+    const clearance = complete ? 1 : Math.min(0.99, this._hitsThisWave / denominator);
+    const percent = Math.round(clearance * 100);
+
+    this._clearanceEl.textContent = `${percent}%`;
+    this._remainingTargetsEl.textContent = complete
+      ? 'AREA CLEAR'
+      : `${String(this._remaining).padStart(2, '0')} ACTIVE`;
+    this._objectiveProgressEl.style.width = `${percent}%`;
+    this._objectiveProgressWrap.setAttribute('aria-valuenow', String(percent));
+    this._objectiveProgressWrap.setAttribute(
+      'aria-valuetext',
+      complete ? 'Area clear' : `${this._remaining} debris targets active`,
+    );
   }
 
   update(delta) {
-    let powerJetStarted = false, powerJetEnded = false;
+    let powerJetStarted = false;
+    let powerJetEnded = false;
 
     if (this.combo > 0) {
       this._comboTimer -= delta;
-      const frac = Math.max(0, this._comboTimer / this._comboWindow);
-      this.comboBar.style.width = (frac * 100) + '%';
-      const colors = ['#7fdcff','#7fdcff','#aaff44','#ffdd44','#ff8800','#ff4400','#ff44cc','#ff44cc','#ffffff'];
-      this.comboBar.style.background = colors[Math.min(this.multiplier, colors.length - 1)];
+      const fraction = Math.max(0, this._comboTimer / this._comboWindow);
+      this.comboBar.style.width = `${fraction * 100}%`;
+      this._comboBarWrap.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
       if (this._comboTimer <= 0) this._resetCombo();
     }
 
-    // Power Jet buildup / active
     if (this._powerActive) {
       this._powerTimer -= delta;
-      this._powerTime  += delta;
+      this._powerTime += delta;
       if (this._powerTimer <= 0) {
         this._powerActive = false;
         this._powerBuildup = 0;
-        this._powerBarEl.style.width = '0%';
-        this._powerBarWrap.classList.remove('visible');
-        this._powerLabelEl.classList.remove('visible');
+        this._setPowerPresentation('idle', 0, 'HOLD ×8 TO PRIME');
         this._powerGlowEl.style.opacity = '0';
         powerJetEnded = true;
       } else {
-        // Animate screen-edge glow with cycling hue
-        const hue = (this._powerTime * 60) % 360;
-        const intensity = Math.min(1, this._powerTimer / 1.0);
-        this._powerGlowEl.style.opacity = String(intensity * 0.85);
+        const remaining = Math.max(0, this._powerTimer / this.POWER_DURATION);
+        const pulse = 0.82 + Math.sin(this._powerTime * 7) * 0.08;
+        this._setPowerPresentation('active', remaining, `${this._powerTimer.toFixed(1)} SEC`);
+        this._powerGlowEl.style.opacity = String(0.45 * pulse);
         this._powerGlowEl.style.boxShadow =
-          `inset 0 0 120px hsla(${hue}, 100%, 60%, 0.55),` +
-          `inset 0 0 60px hsla(${(hue + 120) % 360}, 100%, 60%, 0.35)`;
+          'inset 0 0 115px rgba(84, 222, 255, 0.42), inset 0 -45px 90px rgba(96, 244, 206, 0.2)';
       }
     } else if (this.multiplier >= 8) {
       this._powerBuildup += delta;
-      this._powerBarWrap.classList.add('visible');
-      const prog = Math.min(1, this._powerBuildup / this.POWER_THRESHOLD);
-      this._powerBarEl.style.width = (prog * 100) + '%';
+      const progress = Math.min(1, this._powerBuildup / this.POWER_THRESHOLD);
+      this._setPowerPresentation('charging', progress, `PRIMING ${Math.round(progress * 100)}%`);
       if (this._powerBuildup >= this.POWER_THRESHOLD) {
         this._powerActive = true;
-        this._powerTimer  = this.POWER_DURATION;
-        this._powerTime   = 0;
-        this._powerBarWrap.classList.remove('visible');
-        this._powerLabelEl.classList.add('visible');
-        this._powerGlowEl.style.opacity = '0.85';
+        this._powerTimer = this.POWER_DURATION;
+        this._powerTime = 0;
+        this._setPowerPresentation('active', 1, 'SURGE ONLINE');
+        this._powerGlowEl.style.opacity = '0.45';
         powerJetStarted = true;
       }
-    } else {
-      if (this._powerBuildup > 0) {
-        this._powerBuildup = Math.max(0, this._powerBuildup - delta * 1.5);
-        const prog = Math.min(1, this._powerBuildup / this.POWER_THRESHOLD);
-        this._powerBarEl.style.width = (prog * 100) + '%';
-        if (this._powerBuildup === 0) this._powerBarWrap.classList.remove('visible');
-      }
+    } else if (this._powerBuildup > 0) {
+      this._powerBuildup = Math.max(0, this._powerBuildup - delta * 1.5);
+      const progress = Math.min(1, this._powerBuildup / this.POWER_THRESHOLD);
+      this._setPowerPresentation(
+        progress > 0 ? 'charging' : 'idle',
+        progress,
+        progress > 0 ? 'PRESSURE BLEED' : 'HOLD ×8 TO PRIME',
+      );
     }
 
-    const diff = this.score - this._displayScore;
-    if (Math.abs(diff) > 0.5) {
-      this._displayScore += diff * Math.min(1, delta * 12);
-      this.scoreEl.textContent = 'SCORE ' + Math.round(this._displayScore);
+    const scoreDifference = this.score - this._displayScore;
+    if (Math.abs(scoreDifference) > 0.05) {
+      this._displayScore += scoreDifference * Math.min(1, delta * 12);
+      this.scoreEl.textContent = formatScore(this._displayScore);
+      this.scoreEl.setAttribute('aria-label', `Score ${Math.round(this._displayScore)}`);
+    } else if (this._displayScore !== this.score) {
+      this._displayScore = this.score;
+      this.scoreEl.textContent = formatScore(this.score);
     }
 
     return { powerJetStarted, powerJetEnded };
   }
 
-  get powerActive() { return this._powerActive; }
+  _setPowerPresentation(mode, fraction, status) {
+    this._powerModuleEl.classList.toggle('charging', mode === 'charging');
+    this._powerModuleEl.classList.toggle('active', mode === 'active');
+    this._powerBarEl.style.width = `${Math.max(0, Math.min(1, fraction)) * 100}%`;
+    this._powerStatusEl.textContent = status;
+    this._powerModuleEl.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+    this._powerModuleEl.setAttribute('aria-valuetext', status);
+  }
+
+  get powerActive() {
+    return this._powerActive;
+  }
 
   hit() {
     this.combo++;
@@ -601,13 +517,12 @@ export class UI {
     this.multiplier = Math.min(8, 1 + Math.floor(this.combo / 3));
     if (this.multiplier > this._maxCombo) this._maxCombo = this.multiplier;
 
-    if (this.multiplier > 1) {
-      this.comboEl.style.opacity = '1';
-      this.comboEl.textContent = '×' + this.multiplier + ' COMBO';
-      const colors = ['','','#aaff44','#ffdd44','#ff8800','#ff4400','#ff44cc','#ff44cc','#ff44cc'];
-      this.comboEl.style.color = colors[Math.min(this.multiplier, colors.length - 1)] || '#7fdcff';
-      this.comboEl.style.textShadow = `0 0 12px ${this.comboEl.style.color}`;
-    }
+    const comboColor = COMBO_COLORS[Math.min(this.multiplier, COMBO_COLORS.length - 1)];
+    this.comboEl.classList.add('live');
+    this.comboEl.style.setProperty('--combo-color', comboColor);
+    this._comboValueEl.textContent = `×${this.multiplier}`;
+    this.comboBar.style.width = '100%';
+    this._comboBarWrap.setAttribute('aria-valuenow', '100');
     return this.multiplier;
   }
 
@@ -617,7 +532,7 @@ export class UI {
     this.scoreEl.classList.remove('pulse');
     void this.scoreEl.offsetWidth;
     this.scoreEl.classList.add('pulse');
-    setTimeout(() => this.scoreEl.classList.remove('pulse'), 150);
+    setTimeout(() => this.scoreEl.classList.remove('pulse'), 180);
     return earned;
   }
 
@@ -625,12 +540,17 @@ export class UI {
     this.combo = 0;
     this.multiplier = 1;
     this._comboTimer = 0;
-    this.comboEl.style.opacity = '0';
+    this.comboEl.classList.remove('live');
+    this.comboEl.style.setProperty('--combo-color', COMBO_COLORS[1]);
+    this._comboValueEl.textContent = '×1';
     this.comboBar.style.width = '0%';
-    if (!this._powerActive) this._powerBuildup = 0;
+    this._comboBarWrap.setAttribute('aria-valuenow', '0');
+    if (!this._powerActive) {
+      this._powerBuildup = 0;
+      this._setPowerPresentation('idle', 0, 'HOLD ×8 TO PRIME');
+    }
   }
 
-  // Read-only snapshot of this wave's performance, for star-rating computation.
   getWaveStats() {
     return {
       waveScore: this.score - this._waveStartScore,
@@ -639,104 +559,167 @@ export class UI {
     };
   }
 
-  // levelName: current LEVEL_THEMES entry's name; rating: streak.computeStars()
-  // result; streakEvent: streak.advanceStreak() event, for streak framing.
-  showCleanMessage(levelName, rating, streakEvent) {
+  showCleanMessage(levelName, rating, streakEvent, nextWaveNumber = this._waveNumber + 1) {
     const elapsed = ((performance.now() - this._waveStartTime) / 1000).toFixed(1);
     const waveScore = this.score - this._waveStartScore;
 
-    // Save best scores
     let newBest = false;
     if (this.score > this.highScore) {
       this.highScore = this.score;
-      localStorage.setItem('pw_highScore', String(this.highScore));
+      writeStoredValue('pw_highScore', this.highScore);
       newBest = true;
     }
     if (this._waveNumber > this.highWave) {
       this.highWave = this._waveNumber;
-      localStorage.setItem('pw_highWave', String(this.highWave));
+      writeStoredValue('pw_highWave', this.highWave);
     }
-    this._highScoreEl.textContent = this.highScore > 0 ? `BEST ${this.highScore.toLocaleString()}` : '';
+    this._highScoreEl.textContent = this.highScore > 0
+      ? `BEST ${this.highScore.toLocaleString()}`
+      : 'BEST —';
 
-    this.cleanTitle.textContent = newBest ? 'NEW BEST!' : 'SURFACE CLEAN!';
+    this.cleanTitle.textContent = newBest ? 'NEW RECORD' : 'SURFACE CLEAR';
 
     let statsHtml =
-      `${levelName ? levelName + ' &nbsp;·&nbsp; ' : ''}WAVE ${this._waveNumber} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
-      `TIME ${elapsed}s &nbsp;·&nbsp; MAX COMBO ×${this._maxCombo}`;
+      `${levelName ? `${levelName} &nbsp;·&nbsp; ` : ''}WAVE ${this._waveNumber} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
+      `TIME ${elapsed}s &nbsp;·&nbsp; PEAK CHAIN ×${this._maxCombo}`;
 
     if (rating) {
       const stars = '★'.repeat(rating.stars) + '☆'.repeat(3 - rating.stars);
       statsHtml += `<br><span class="clean-stars">${stars}</span>`;
       if (rating.nearMiss) {
-        const nm = rating.nearMiss;
-        statsHtml += nm.axis === 'three-star'
-          ? `<br><span class="clean-near-miss">So close to 3★ — needed ${nm.parScore.toLocaleString()} pts or ×8 combo</span>`
-          : `<br><span class="clean-near-miss">So close to 2★ — needed ${nm.parTime.toFixed(0)}s or ×6 combo</span>`;
+        const nearMiss = rating.nearMiss;
+        statsHtml += nearMiss.axis === 'three-star'
+          ? `<br><span class="clean-near-miss">3★ target: ${nearMiss.parScore.toLocaleString()} pts or ×8 chain</span>`
+          : `<br><span class="clean-near-miss">2★ target: ${nearMiss.parTime.toFixed(0)}s or ×6 chain</span>`;
       }
     }
     if (streakEvent) {
       statsHtml += `<br><span class="clean-streak">${this._describeStreakEvent(streakEvent)}</span>`;
     }
     this.cleanStats.innerHTML = statsHtml;
-    requestAnimationFrame(() => this.cleanEl.classList.add('visible'));
+    const paddedNextWave = String(Math.max(1, nextWaveNumber)).padStart(2, '0');
+    this._cleanNextLabel.textContent = `NEXT LEVEL ${paddedNextWave}`;
+    this._cleanNextButton.setAttribute('aria-label', `Continue to level ${nextWaveNumber}`);
+    this._cleanNextButton.disabled = !this._onNextLevel;
+    this._cleanNextButton.removeAttribute('aria-busy');
+    this.cleanEl.setAttribute('aria-hidden', 'false');
+    this._uiRoot.inert = true;
+    cancelAnimationFrame(this._cleanRevealFrame);
+    this._cleanRevealFrame = requestAnimationFrame(() => {
+      this._cleanRevealFrame = null;
+      this.cleanEl.classList.add('visible');
+      this._cleanNextButton.focus({ preventScroll: true });
+    });
   }
 
   _describeStreakEvent(event) {
     switch (event.type) {
       case 'shape-gained':
-        return `🔥 STREAK ${event.streakCount} — ${event.shape.icon} ${event.shape.name.toUpperCase()} UNLOCKED!`;
+        return `STREAK ${event.streakCount} — ${event.shape.name.toUpperCase()} UNLOCKED${event.shieldGained ? ' + STREAK GUARD' : ''}`;
       case 'streak-continued':
-        return `🔥 STREAK ${event.streakCount}${event.shieldGained ? ' — SHIELD EARNED 🛡️' : ''}`;
+        return `STREAK ${event.streakCount}${event.shieldGained ? ' — STREAK GUARD EARNED' : ''}`;
       case 'shield-saved':
-        return `🛡️ STREAK SHIELD USED — streak survives!`;
+        return 'STREAK GUARD ABSORBED THE LOSS';
       case 'demoted':
-        return `Streak lost — ${event.shape.icon} ${event.shape.name.toUpperCase()} retained. Win it back!`;
+        return `STREAK BROKEN — ${event.shape.name.toUpperCase()} RETAINED`;
+      case 'streak-lost-no-change':
+        return 'STREAK RESET — STANDARD NOZZLE RETAINED';
       default:
         return '';
     }
   }
 
   endPowerJetUI() {
-    this._powerActive  = false;
-    this._powerTimer   = 0;
+    this._powerActive = false;
+    this._powerTimer = 0;
     this._powerBuildup = 0;
-    this._powerLabelEl.classList.remove('visible');
-    this._powerBarWrap.classList.remove('visible');
+    this._setPowerPresentation('idle', 0, 'HOLD ×8 TO PRIME');
     this._powerGlowEl.style.opacity = '0';
   }
 
+  endWaveState() {
+    this.endPowerJetUI();
+    this._resetCombo();
+  }
+
   hideCleanMessage() {
+    cancelAnimationFrame(this._cleanRevealFrame);
+    this._cleanRevealFrame = null;
     this.cleanEl.classList.remove('visible');
+    this.cleanEl.setAttribute('aria-hidden', 'true');
+    this._uiRoot.inert = false;
+    this._cleanNextButton.disabled = true;
+    this._cleanNextButton.removeAttribute('aria-busy');
+    this._cleanNextButton.blur();
   }
 
-  // tier: current NOZZLE_TIERS entry (see progression.js)
   setNozzleTier(tier) {
-    this._nozzleTierEl.textContent = `${tier.icon} ${tier.name.toUpperCase()}`;
+    this._nozzleTierEl.textContent = tier.name.toUpperCase();
+    this._nozzleMarkEl.textContent = `MK ${ROMAN_NUMERALS[tier.id] || tier.id + 1}`;
   }
 
-  // fraction: 0..1 progress toward the next tier (1 if already maxed)
-  setNozzleProgress(fraction) {
-    this._nozzleProgressEl.style.width = (fraction * 100) + '%';
+  persistPressureUnlock(scoreThreshold) {
+    if (scoreThreshold <= this.pressureUnlockScore) return;
+    this.pressureUnlockScore = scoreThreshold;
+    writeStoredValue('pw_pressureUnlockScore', scoreThreshold);
   }
 
-  // shape: current NOZZLE_SHAPES entry (see progression.js); streakCount: current streak
-  setShapeDisplay(shape, streakCount) {
-    this._shapeEl.textContent = `${shape.icon} ${shape.name.toUpperCase()}`;
-    this._streakEl.textContent = streakCount > 0 ? `🔥 STREAK ${streakCount}` : '';
+  setNozzleProgress(fraction, nextTier = null, score = this.score) {
+    const progress = Math.max(0, Math.min(1, fraction));
+    const percent = Math.round(progress * 100);
+    let label;
+    let value;
+    let ariaValue;
+    if (nextTier) {
+      const remaining = Math.max(0, nextTier.threshold - score);
+      label = `NEXT / ${nextTier.name}`;
+      value = `${remaining.toLocaleString()} PTS`;
+      ariaValue = `${remaining} points to ${nextTier.name}`;
+    } else {
+      label = 'MAX PRESSURE OUTPUT';
+      value = '100%';
+      ariaValue = 'Maximum pressure tier';
+    }
+
+    const signature = `${percent}|${label}|${value}`;
+    if (signature === this._nozzleProgressSignature) return;
+    this._nozzleProgressSignature = signature;
+    this._nozzleProgressEl.style.width = `${percent}%`;
+    this._nozzleProgressLabelEl.textContent = label;
+    this._nozzleProgressValueEl.textContent = value;
+    this._nozzleProgressWrap.setAttribute('aria-valuenow', String(percent));
+    this._nozzleProgressWrap.setAttribute('aria-valuetext', ariaValue);
+  }
+
+  setShapeDisplay(shape, streakCount, shields = 0) {
+    this._shapeEl.textContent = `SPRAY / ${shape.name.toUpperCase()}`;
+    this._streakValueEl.textContent = String(Math.max(0, streakCount)).padStart(2, '0');
+    const pips = this._shieldPipsEl.querySelectorAll('.shield-pip');
+    pips.forEach((pip, index) => pip.classList.toggle('filled', index < shields));
+    this._shieldDisplayEl.setAttribute(
+      'aria-label',
+      `${Math.min(2, shields)} of 2 streak guards available`,
+    );
   }
 
   showUpgradeBanner(tier) {
-    this._upgradeTitleEl.textContent = 'NOZZLE UPGRADED!';
-    this._upgradeStatsEl.innerHTML = `${tier.icon} ${tier.name.toUpperCase()}`;
+    this._upgradeTitleEl.textContent = 'PRESSURE UPGRADE';
+    const mark = ROMAN_NUMERALS[tier.id] || tier.id + 1;
+    this._upgradeStatsEl.textContent = `MK ${mark} // ${tier.name}`;
     this._upgradeEl.classList.add('visible');
     clearTimeout(this._upgradeHideTimer);
-    this._upgradeHideTimer = setTimeout(() => this._upgradeEl.classList.remove('visible'), 2500);
+    this._upgradeHideTimer = setTimeout(
+      () => this._upgradeEl.classList.remove('visible'),
+      2500,
+    );
   }
 
   hideTitle() {
     if (!this._titleVisible) return;
     this._titleVisible = false;
+    this._waveStartTime = performance.now();
+    this._hudFrameEl.classList.remove('under-title');
     this._titleEl.classList.add('hidden');
-    setTimeout(() => { if (this._titleEl.parentNode) this._titleEl.parentNode.removeChild(this._titleEl); }, 700);
+    setTimeout(() => this._titleEl.remove(), 620);
   }
 }

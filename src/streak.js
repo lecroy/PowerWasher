@@ -72,6 +72,7 @@ export function advanceStreak(progress, stars) {
   if (stars >= 2) {
     const streakCount = progress.streakCount + 1;
     const shields = stars === 3 ? Math.min(MAX_SHIELDS, progress.shields + 1) : progress.shields;
+    const shieldGained = shields > progress.shields;
     const newShape = shapeForStreak(streakCount);
     const next = { version: 1, levelIndex: progress.levelIndex, streakCount, shapeRank: newShape.id, shields };
     return {
@@ -80,7 +81,7 @@ export function advanceStreak(progress, stars) {
         type: newShape.id > currentShape.id ? 'shape-gained' : 'streak-continued',
         shape: newShape,
         streakCount,
-        shieldGained: stars === 3,
+        shieldGained,
       },
     };
   }

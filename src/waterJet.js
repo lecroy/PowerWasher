@@ -98,6 +98,7 @@ export class WaterJet {
 
     // Nozzle anchor: attach to camera so it moves with view
     this._nozzleOffset = new THREE.Vector3(0, -1.1, -1.8);
+    this._nozzleWorld = new THREE.Vector3();
 
     // Jet cylinder mesh
     const geo = new THREE.CylinderGeometry(0.04, 0.12, 1, 8, 6, true);
@@ -137,6 +138,16 @@ export class WaterJet {
     this._jetMat.uniforms.power.value = val;
   }
 
+  // World-space direction of the rendered stream, from nozzle to impact.
+  // Callers pass an output vector so held-spray feedback stays allocation-free.
+  getFlowDirection(targetPos, out) {
+    this._nozzleWorld.copy(this._nozzleOffset)
+      .applyQuaternion(this.camera.quaternion)
+      .add(this.camera.position);
+    if (!targetPos) return out.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    return out.copy(targetPos).sub(this._nozzleWorld).normalize();
+  }
+
   // tier: current NOZZLE_TIERS entry (see progression.js)
   setTier(tier) {
     this._jetMesh.geometry.dispose();
@@ -155,7 +166,7 @@ export class WaterJet {
     this.active = sprayActive;
 
     // Nozzle world position
-    const nozzle = this._nozzleOffset.clone()
+    const nozzle = this._nozzleWorld.copy(this._nozzleOffset)
       .applyQuaternion(this.camera.quaternion)
       .add(this.camera.position);
 

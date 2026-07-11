@@ -16,6 +16,7 @@ export const NOZZLE_TIERS = [
     jetColor: [0.02, 0.18, 0.75],
     mistPerFrame: 4,
     mistSpread: 0.08,
+    impactPressure: 0.82,
   },
   {
     id: 1,
@@ -32,6 +33,7 @@ export const NOZZLE_TIERS = [
     jetColor: [0.05, 0.35, 0.85],
     mistPerFrame: 6,
     mistSpread: 0.10,
+    impactPressure: 1.0,
   },
   {
     id: 2,
@@ -48,6 +50,7 @@ export const NOZZLE_TIERS = [
     jetColor: [0.10, 0.55, 0.95],
     mistPerFrame: 8,
     mistSpread: 0.13,
+    impactPressure: 1.22,
   },
   {
     id: 3,
@@ -64,6 +67,7 @@ export const NOZZLE_TIERS = [
     jetColor: [0.55, 0.85, 1.0],
     mistPerFrame: 12,
     mistSpread: 0.17,
+    impactPressure: 1.45,
   },
 ];
 

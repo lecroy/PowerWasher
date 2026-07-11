@@ -17,6 +17,23 @@ import { NOZZLE_TIERS, tierForScore, nextTier, NOZZLE_SHAPES, composeTierShape }
 import { levelForWave, nextLevelForWave, shapeForWave } from './levels.js';
 import { loadProgress, saveProgress, computeParForWave, computeStars, advanceStreak } from './streak.js';
 
+const PLAYER_STORAGE_KEYS = [
+  'pw_progress',
+  'pw_highScore',
+  'pw_highWave',
+  'pw_pressureUnlockScore',
+];
+const POWER_SURGE_IMPACT_MULTIPLIER = 1.45;
+
+function resetPlayerProgress() {
+  try {
+    for (const key of PLAYER_STORAGE_KEYS) localStorage.removeItem(key);
+  } catch {
+    // If storage is unavailable there is no persisted state to clear.
+  }
+  window.location.reload();
+}
+
 // ── Chromatic aberration shader ───────────────────────────────────────────────
 const ChromaticAbShader = {
   uniforms: {
@@ -85,6 +102,66 @@ composer.addPass(vigPass);
 const smaaPass = new SMAAPass(window.innerWidth * renderer.getPixelRatio(), window.innerHeight * renderer.getPixelRatio());
 composer.addPass(smaaPass);
 
+if (import.meta.env.DEV) {
+  window.__POWERWASHER_RENDER_INFO__ = () => {
+    const geometries = new Set();
+    const materials = new Set();
+    const textures = new Set();
+    let meshes = 0;
+    let instancedMeshes = 0;
+    let triangles = 0;
+    scene.traverse((object) => {
+      if (object.geometry) geometries.add(object.geometry);
+      if (!object.isMesh) return;
+      meshes++;
+      if (object.isInstancedMesh) instancedMeshes++;
+      const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
+      objectMaterials.filter(Boolean).forEach((material) => {
+        materials.add(material);
+        Object.values(material).forEach((value) => {
+          if (value?.isTexture) textures.add(value);
+        });
+        Object.values(material.uniforms || {}).forEach((uniform) => {
+          if (uniform?.value?.isTexture) textures.add(uniform.value);
+        });
+      });
+      const geometry = object.geometry;
+      if (!geometry) return;
+      const baseTriangles = geometry.index
+        ? geometry.index.count / 3
+        : (geometry.attributes.position?.count || 0) / 3;
+      triangles += baseTriangles * (object.isInstancedMesh ? object.count : 1);
+    });
+    const estimatedTextureBytes = [...textures].reduce((total, texture) => {
+      const image = texture.image;
+      const width = image?.width || image?.videoWidth || 0;
+      const height = image?.height || image?.videoHeight || 0;
+      const channels = texture.format === THREE.RedFormat ? 1
+        : texture.format === THREE.RGFormat ? 2
+          : texture.format === THREE.RGBFormat ? 3
+            : 4;
+      const mipFactor = texture.generateMipmaps === false ? 1 : 4 / 3;
+      return total + width * height * channels * mipFactor;
+    }, 0);
+    return {
+      scene: {
+        meshes,
+        instancedMeshes,
+        geometries: geometries.size,
+        materials: materials.size,
+        triangles: Math.round(triangles),
+      },
+      memory: { ...renderer.info.memory },
+      sceneTextures: textures.size,
+      estimatedSceneTextureMiB: Math.round(estimatedTextureBytes / 1024 / 1024),
+      pixelRatio: renderer.getPixelRatio(),
+      maxTextureSize: renderer.capabilities.maxTextureSize,
+      maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+      composerPasses: composer.passes.length,
+    };
+  };
+}
+
 // ── Lights ────────────────────────────────────────────────────────────────────
 scene.add(new THREE.HemisphereLight(0xeef5ff, 0x6fa83c, 2.4));
 const key = new THREE.DirectionalLight(0xfff4e0, 3.8);
@@ -102,14 +179,27 @@ const dirt   = new DirtSystem(scene, surfaceMesh);
 const spray  = new Spray(scene, camera);
 const effects = new Effects(scene, camera);
 const jet    = new WaterJet(scene, camera);
-const ui     = new UI();
+const impactDirection = new THREE.Vector3(0, 0, -1);
 
 // ── Streak/shape progress (persisted) ────────────────────────────────────────
 let progress = loadProgress();
+const ui = new UI({
+  onResetProgress: resetPlayerProgress,
+  onNextLevel: () => advanceToNextWave(),
+});
 
 // ── Nozzle tier (permanent, lifetime score) + shape (streak-earned, at risk) ──
-let currentTier = NOZZLE_TIERS[0];
+let currentTier = tierForScore(Math.max(ui.score, ui.highScore, ui.pressureUnlockScore));
 let currentShape = NOZZLE_SHAPES[progress.shapeRank] || NOZZLE_SHAPES[0];
+
+function currentImpactPressure() {
+  const basePressure = currentTier.impactPressure ?? THREE.MathUtils.lerp(
+    0.82,
+    1.45,
+    currentTier.id / Math.max(1, NOZZLE_TIERS.length - 1)
+  );
+  return basePressure * (ui.powerActive ? POWER_SURGE_IMPACT_MULTIPLIER : 1);
+}
 
 function applyComposed() {
   const composed = composeTierShape(currentTier, currentShape);
@@ -123,6 +213,7 @@ function applyTier(tier, { announce } = { announce: false }) {
   applyComposed();
   ui.setNozzleTier(tier);
   if (announce) {
+    ui.persistPressureUnlock(tier.threshold);
     ui.showUpgradeBanner(tier);
     playUpgradeChime();
   }
@@ -132,13 +223,14 @@ applyTier(currentTier, { announce: false });
 function applyShape(shape) {
   currentShape = shape;
   applyComposed();
-  ui.setShapeDisplay(shape, progress.streakCount);
+  ui.setShapeDisplay(shape, progress.streakCount, progress.shields);
 }
 applyShape(currentShape);
 
 // ── Wave state ────────────────────────────────────────────────────────────────
 let waveNumber = progress.levelIndex > 0 ? progress.levelIndex : 1;
 let respawnPending = false;
+let waveAdvanceCommitted = false;
 let currentLevel = levelForWave(waveNumber);
 let currentWavePieceCount = 0;
 
@@ -154,10 +246,133 @@ function startWave() {
   dirt.setWave(waveNumber);
   const count = dirt.spawn();
   currentWavePieceCount = count;
-  ui.startWave(waveNumber, count);
+  const levelShape = shapeForWave(waveNumber);
+  ui.startWave(waveNumber, count, {
+    levelName: currentLevel.name,
+    zoneLabel: levelShape.region.type === 'full'
+      ? 'OPEN WORK AREA'
+      : `${levelShape.name} BOUNDARY`,
+  });
   surface.preloadTheme(nextLevelForWave(waveNumber));
 }
 startWave();
+
+if (import.meta.env.DEV) {
+  const feedbackWorldPos = new THREE.Vector3();
+  const feedbackNdc = new THREE.Vector3();
+  window.__POWERWASHER_FEEDBACK_INFO__ = () => ({
+    stream: {
+      tierId: currentTier.id,
+      tierName: currentTier.name,
+      pressure: currentImpactPressure(),
+      surgeActive: ui.powerActive,
+      incomingDirection: impactDirection.toArray(),
+    },
+    targets: dirt.objects.map((mesh) => {
+      mesh.getWorldPosition(feedbackWorldPos);
+      const worldPosition = feedbackWorldPos.toArray();
+      feedbackNdc.copy(feedbackWorldPos).project(camera);
+      const reaction = mesh.userData.resistReaction;
+      const screen = {
+        x: (feedbackNdc.x + 1) * 0.5 * window.innerWidth,
+        y: (1 - feedbackNdc.y) * 0.5 * window.innerHeight,
+        visible: Math.abs(feedbackNdc.x) <= 1
+          && Math.abs(feedbackNdc.y) <= 1
+          && feedbackNdc.z >= -1
+          && feedbackNdc.z <= 1,
+      };
+      feedbackNdc.copy(feedbackWorldPos)
+        .addScaledVector(dirt.normal, -feedbackWorldPos.dot(dirt.normal))
+        .project(camera);
+      return {
+        id: mesh.uuid,
+        isArmored: !!mesh.userData.isArmored,
+        sizeClass: mesh.userData.sizeClass,
+        hp: dirt.hitPointsFor(mesh),
+        maxHp: mesh.userData.maxHp || 1,
+        worldPosition,
+        screen,
+        aimScreen: {
+          x: (feedbackNdc.x + 1) * 0.5 * window.innerWidth,
+          y: (1 - feedbackNdc.y) * 0.5 * window.innerHeight,
+          visible: Math.abs(feedbackNdc.x) <= 1
+            && Math.abs(feedbackNdc.y) <= 1
+            && feedbackNdc.z >= -1
+            && feedbackNdc.z <= 1,
+        },
+        response: reaction ? {
+          active: reaction.active,
+          elapsed: reaction.elapsed,
+          currentTiltRadians: reaction.currentTilt,
+          targetTiltRadians: reaction.targetTilt,
+          flutterRadians: reaction.flutterAmplitude,
+          pressure: reaction.pressure,
+          tangent: reaction.tangent.toArray(),
+          hingeAxis: reaction.axis.toArray(),
+          anchorDrift: mesh.position.distanceTo(reaction.restPosition),
+        } : null,
+      };
+    }),
+    effects: {
+      activeBlasts: effects.blasts.length,
+      activeResponses: dirt.objects.filter(
+        (mesh) => mesh.userData.resistReaction?.active
+      ).length,
+      activeDroplets: effects._droplets.length,
+      blasts: effects.blasts.map((blast) => ({
+        id: blast.mesh.uuid,
+        pressure: blast.pressure,
+        age: blast.age,
+        life: blast.life,
+        initialSpeed: blast.initialSpeed,
+        outwardSpeed: blast.launchVelocity.dot(
+          blast.mesh.userData.normal || dirt.normal
+        ),
+        scale: blast.mesh.scale.x,
+        launchVelocity: blast.launchVelocity.toArray(),
+        position: blast.mesh.position.toArray(),
+      })),
+    },
+  });
+  window.__POWERWASHER_TEST_INPUT__ = {
+    aimAt(x, y) { spray.setMouse(x, y); },
+    setSpraying(active) { spray.setActive(active); },
+    hideTitle() { ui.hideTitle(); },
+  };
+}
+
+function advanceToNextWave() {
+  if (!respawnPending || waveAdvanceCommitted) return;
+  waveAdvanceCommitted = true;
+  ui.hideCleanMessage();
+
+  waveNumber++;
+  progress.levelIndex = waveNumber;
+  saveProgress(progress);
+  currentLevel = levelForWave(waveNumber);
+  surface.setTheme(currentLevel);
+  dirt.setTheme(currentLevel);
+  {
+    const shape = shapeForWave(waveNumber);
+    dirt.setShape(shape);
+    surface.setRegion(shape.region);
+  }
+  panOffset.set(0, 0);
+  panVel.set(0, 0);
+  surface.setPan(0, 0);
+  dirt.setOffset(0, 0);
+  dirt.resetChunks();
+  surface.resetMask();
+  timescale = 1.0;
+  slowMoTimer = 0;
+  caTimer = 0;
+  caPass.uniforms.caStrength.value = 0;
+  shakeAmt = 0;
+  camera.position.copy(cameraBase);
+  startWave();
+  respawnPending = false;
+  waveAdvanceCommitted = false;
+}
 
 // ── Camera shake ──────────────────────────────────────────────────────────────
 let shakeAmt = 0;
@@ -182,6 +397,7 @@ let audioReady = false;
 
 window.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
+  if (respawnPending) return;
   if (!audioReady) { initAudio(); audioReady = true; }
   ui.hideTitle();
   spray.setActive(true);
@@ -197,6 +413,7 @@ window.addEventListener('pointermove', (e) => {
   const dy = e.clientY - prevMY;
   prevMX = e.clientX;
   prevMY = e.clientY;
+  if (respawnPending) return;
   panVel.x +=  dx * PAN_SPEED;
   panVel.y += -dy * PAN_SPEED;
   spray.setMouse(e.clientX, e.clientY);
@@ -236,45 +453,69 @@ function animate() {
   panVel.multiplyScalar(PAN_DECAY);
   surface.setPan(panOffset.x, panOffset.y);
   dirt.setOffset(panOffset.x, panOffset.y);
-  dirt.revealChunks(panOffset.x, panOffset.y);
+  if (!respawnPending) {
+    dirt.revealChunks(panOffset.x, panOffset.y);
+    ui.syncTargets(dirt.objects.length);
+  }
 
   const { powerJetStarted, powerJetEnded } = ui.update(delta);
-  if (powerJetStarted) { startPowerJetMusic(); jet.setPower(1); surface.setStampParams(currentTier, true); }
-  if (powerJetEnded)   { stopPowerJetMusic();  jet.setPower(0); surface.setStampParams(currentTier, false); }
+  if (powerJetStarted) {
+    startPowerJetMusic();
+    jet.setPower(1);
+    surface.setStampParams(composeTierShape(currentTier, currentShape), true);
+  }
+  if (powerJetEnded) {
+    stopPowerJetMusic();
+    jet.setPower(0);
+    surface.setStampParams(composeTierShape(currentTier, currentShape), false);
+  }
 
-  const nextTierForScore = tierForScore(ui.score);
+  const progressionScore = Math.max(ui.score, ui.highScore, ui.pressureUnlockScore);
+  const nextTierForScore = tierForScore(progressionScore);
   if (nextTierForScore.id !== currentTier.id) applyTier(nextTierForScore, { announce: true });
   const upcoming = nextTier(currentTier);
   if (upcoming) {
     const span = upcoming.threshold - currentTier.threshold;
-    const progress = span > 0 ? (ui.score - currentTier.threshold) / span : 1;
-    ui.setNozzleProgress(Math.max(0, Math.min(1, progress)));
+    const progress = span > 0 ? (progressionScore - currentTier.threshold) / span : 1;
+    ui.setNozzleProgress(Math.max(0, Math.min(1, progress)), upcoming, progressionScore);
   } else {
-    ui.setNozzleProgress(1);
+    ui.setNozzleProgress(1, null, progressionScore);
   }
 
   const hits = spray.update(delta, dirt);
   const prevMultiplier = ui.multiplier;
+  const incomingDirection = jet.getFlowDirection(spray.cursorPos, impactDirection);
+  const impactPressure = currentImpactPressure();
+  let frameShakeSq = 0;
 
   for (const mesh of hits) {
-    const result = dirt.hit(mesh, ui.powerActive);
+    const result = dirt.hit(mesh, {
+      forceDestroy: ui.powerActive,
+      incomingDirection,
+      impactPoint: spray.cursorPos,
+      pressure: impactPressure,
+    });
     if (!result || result.type === 'damaged') {
-      // Armored hit — no blast, just feedback already done in dirt.hit()
+      // Armored hit — cling feedback is authored in DirtSystem.update().
       playImpact('small');
-      shakeAmt = Math.min(0.14, shakeAmt + 0.015);
+      const resistedShake = Math.min(0.025, 0.008 * (result?.feedbackStrength || impactPressure));
+      frameShakeSq += resistedShake * resistedShake;
       continue;
     }
 
     if (result.type === 'split') {
       // Blast the cluster piece, new children stay on surface
       const multiplier = ui.hit();
-      effects.blast(mesh, mesh.userData.points, multiplier);
+      const powerAdjustedPoints = mesh.userData.points * (ui.powerActive ? 2 : 1);
+      const shakeAdd = effects.blast(mesh, powerAdjustedPoints, multiplier, {
+        pressure: impactPressure,
+        incomingDirection,
+      });
       dirt.remove(mesh);
-      const powerBonus = ui.powerActive ? 2 : 1;
-      ui.addPoints(mesh.userData.points * powerBonus, multiplier);
+      ui.addPoints(powerAdjustedPoints, multiplier);
       ui.clearPip();
       playImpact('large');
-      shakeAmt = Math.min(0.14, shakeAmt + 0.08);
+      frameShakeSq += shakeAdd * shakeAdd;
       // Children are already added to dirt by _spawnSmallAt
       continue;
     }
@@ -284,13 +525,16 @@ function animate() {
     const multiplier = ui.hit();
     if (multiplier > prevMultiplier && multiplier > 1) playComboTierUp(multiplier);
 
-    const shakeAdd = effects.blast(mesh, basePoints, multiplier);
+    const powerAdjustedPoints = basePoints * (ui.powerActive ? 2 : 1);
+    const shakeAdd = effects.blast(mesh, powerAdjustedPoints, multiplier, {
+      pressure: impactPressure,
+      incomingDirection,
+    });
     dirt.remove(mesh);
-    const powerBonus = ui.powerActive ? 2 : 1;
-    ui.addPoints(basePoints * powerBonus, multiplier);
+    ui.addPoints(powerAdjustedPoints, multiplier);
     ui.clearPip();
     playImpact(mesh.userData.sizeClass);
-    shakeAmt = Math.min(0.14, shakeAmt + shakeAdd);
+    frameShakeSq += shakeAdd * shakeAdd;
 
     // Chromatic aberration pulse on large hits
     if (mesh.userData.sizeClass === 'large' || mesh.userData.isGold) {
@@ -305,47 +549,36 @@ function animate() {
     }
   }
 
+  // Wide nozzles can remove several pieces in one pulse. Root-sum-square keeps
+  // that burst weighty without pinning camera shake to its safety cap.
+  if (frameShakeSq > 0) {
+    shakeAmt = Math.min(0.14, Math.hypot(shakeAmt, Math.sqrt(frameShakeSq)));
+  }
+
+  // Splitting clusters can add targets during the hit loop. Reconcile once
+  // more before completion checks so the objective never flashes clear early.
+  if (hits.length > 0 && !respawnPending) ui.syncTargets(dirt.objects.length);
+
   // Wave clear
   if (dirt.objects.length === 0 && !respawnPending) {
     respawnPending = true;
+    spray.setActive(false);
+    setSprayActive(false);
 
     const { parScore, parTime } = computeParForWave(waveNumber, currentWavePieceCount);
     const rating = computeStars({ ...ui.getWaveStats(), parScore, parTime });
     const { progress: nextProgress, event: streakEvent } = advanceStreak(progress, rating.stars);
-    progress = nextProgress;
-    progress.levelIndex = waveNumber; // saved early in case the tab closes mid-transition
-    saveProgress(progress);
+    // Keep the earned rewards in memory while the results modal is open. The
+    // explicit Next Level action commits both those rewards and the new level;
+    // reloading before then intentionally replays the current level.
+    progress = { ...nextProgress, levelIndex: waveNumber };
+    ui.endWaveState();
+    stopPowerJetMusic();
+    jet.setPower(0);
     applyShape(NOZZLE_SHAPES[progress.shapeRank] || NOZZLE_SHAPES[0]);
 
-    ui.showCleanMessage(currentLevel.name, rating, streakEvent);
+    ui.showCleanMessage(currentLevel.name, rating, streakEvent, waveNumber + 1);
     playCleanFanfare();
-    setTimeout(() => {
-      ui.hideCleanMessage();
-      ui.endPowerJetUI();
-      stopPowerJetMusic();
-      jet.setPower(0);
-      waveNumber++;
-      progress.levelIndex = waveNumber;
-      saveProgress(progress);
-      currentLevel = levelForWave(waveNumber);
-      surface.setTheme(currentLevel);
-      dirt.setTheme(currentLevel);
-      {
-        const shape = shapeForWave(waveNumber);
-        dirt.setShape(shape);
-        surface.setRegion(shape.region);
-      }
-      panOffset.set(0, 0);
-      panVel.set(0, 0);
-      surface.setPan(0, 0);
-      dirt.setOffset(0, 0);
-      dirt.resetChunks();
-      surface.resetMask();
-      timescale = 1.0;
-      slowMoTimer = 0;
-      startWave();
-      respawnPending = false;
-    }, 3000);
   }
 
   // Camera shake
