@@ -2,11 +2,20 @@ import * as THREE from 'three';
 import concreteUrl    from '../assets/textures/concrete_floor_02_diff_4k.jpg?url';
 import polystyreneUrl from '../assets/textures/polystyrene_diff_4k.jpg?url';
 import grassUrl       from '../assets/textures/grass/forest_leaves_02_diffuse_4k.jpg?url';
+import { regionContains, FIELD_HALF_W, FIELD_HALF_H } from './levels.js';
 
 // Mask covers surface-local coords: X ∈ [-80, 80], Y ∈ [-60, 60]
 const MASK_SIZE = 1024;
 const MASK_W    = 160; // total local units wide
 const MASK_H    = 120; // total local units tall
+
+// Completion tracking samples the clean mask on a coarse grid instead of all
+// ~1M texels: one probe every CLEAN_SAMPLE_STRIDE texels in each direction is
+// far finer than the stamp lens, so no cleanable spot can slip between probes.
+const CLEAN_SAMPLE_STRIDE = 4;
+// A texel counts as clean once it crosses the shader's smoothstep(0.28, 0.52)
+// upper edge — the point where the surface *looks* fully washed.
+const CLEAN_BYTE = Math.ceil(0.52 * 255);
 
 export function createSurface(scene) {
   const geometry = new THREE.PlaneGeometry(300, 300);
@@ -90,6 +99,32 @@ export function createSurface(scene) {
   let stampHalfL_px = 22; // tier-0 defaults, overwritten by setStampParams()
   let stampHalfH_px = 5;
   let stampRate = 0.22 * 255 / NOMINAL_PASS_TIME; // intensity gained per second at texel center
+
+  // Level-completion coverage: mask texel indices sampled inside the current
+  // play region, rebuilt on setRegion(). cleanFraction() only rescans when the
+  // mask has actually changed since the last query (stamp/reset set the flag).
+  let cleanSampleIndices = new Uint32Array(0);
+  let cleanFractionCache = 0;
+  let cleanSamplesDirty = false;
+
+  function rebuildCleanSamples(region) {
+    const indices = [];
+    for (let py = 0; py < MASK_SIZE; py += CLEAN_SAMPLE_STRIDE) {
+      const ly = (py + 0.5) / MASK_SIZE * MASK_H - MASK_H / 2;
+      for (let px = 0; px < MASK_SIZE; px += CLEAN_SAMPLE_STRIDE) {
+        const lx = (px + 0.5) / MASK_SIZE * MASK_W - MASK_W / 2;
+        // 'full' has no boundary, but the playable job is still the dirt
+        // field — not the entire (mostly unreachable) mask plane.
+        const inside = region.type === 'full'
+          ? Math.abs(lx) <= FIELD_HALF_W && Math.abs(ly) <= FIELD_HALF_H
+          : regionContains(region, lx, ly);
+        if (inside) indices.push(py * MASK_SIZE + px);
+      }
+    }
+    cleanSampleIndices = Uint32Array.from(indices);
+    cleanFractionCache = 0;
+    cleanSamplesDirty = true;
+  }
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -355,6 +390,26 @@ export function createSurface(scene) {
         default:
           u.regionParams.value.set(0, 0, 0, 0);
       }
+      rebuildCleanSamples(region);
+    },
+
+    // Fraction (0..1) of the play region that reads as visually clean — the
+    // level-completion signal. Chunks are bonus targets; this is the job.
+    cleanFraction() {
+      if (cleanSamplesDirty) {
+        const total = cleanSampleIndices.length;
+        if (total === 0) {
+          cleanFractionCache = 0;
+        } else {
+          let cleaned = 0;
+          for (let i = 0; i < total; i++) {
+            if (maskData[cleanSampleIndices[i]] >= CLEAN_BYTE) cleaned++;
+          }
+          cleanFractionCache = cleaned / total;
+        }
+        cleanSamplesDirty = false;
+      }
+      return cleanFractionCache;
     },
 
     // tier: current NOZZLE_TIERS entry; powerJetActive: force near-instant full clean
@@ -396,11 +451,14 @@ export function createSurface(scene) {
         }
       }
       maskTexture.needsUpdate = true;
+      cleanSamplesDirty = true;
     },
 
     resetMask() {
       maskData.fill(0);
       maskTexture.needsUpdate = true;
+      cleanFractionCache = 0;
+      cleanSamplesDirty = false;
     },
   };
 }

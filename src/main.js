@@ -384,6 +384,11 @@ let caTimer     = 0;
 const SLOW_MO_DURATION = 0.4;
 const SLOW_MO_SCALE    = 0.25;
 
+// The level completes when this fraction of the region's surface stain is
+// washed. Just under 1.0 so players never pixel-hunt an invisible sliver —
+// the last ~3% reads as already clean on screen. Tune via playtest.
+const SURFACE_CLEAR_FRACTION = 0.97;
+
 // ── Pan state ─────────────────────────────────────────────────────────────────
 const panOffset = new THREE.Vector2(0, 0);
 const panVel    = new THREE.Vector2(0, 0);
@@ -540,13 +545,6 @@ function animate() {
     if (mesh.userData.sizeClass === 'large' || mesh.userData.isGold) {
       caTimer = 0.1;
     }
-
-    // Slow-mo on final piece of wave
-    if (dirt.objects.length === 0 && !respawnPending) {
-      slowMoTimer = SLOW_MO_DURATION;
-      timescale = SLOW_MO_SCALE;
-      caTimer = 0.3; // longer CA flash for wave-clear
-    }
   }
 
   // Wide nozzles can remove several pieces in one pulse. Root-sum-square keeps
@@ -556,14 +554,23 @@ function animate() {
   }
 
   // Splitting clusters can add targets during the hit loop. Reconcile once
-  // more before completion checks so the objective never flashes clear early.
+  // more so the bonus-debris counter never flashes clear early.
   if (hits.length > 0 && !respawnPending) ui.syncTargets(dirt.objects.length);
 
-  // Wave clear
-  if (dirt.objects.length === 0 && !respawnPending) {
+  // Wave clear: the level is done when the surface stain inside the marked
+  // region is washed — debris chunks are bonus scoring, never a requirement.
+  const surfaceClean = respawnPending ? 1 : surface.cleanFraction();
+  if (!respawnPending) ui.setSurfaceProgress(surfaceClean, SURFACE_CLEAR_FRACTION);
+  if (surfaceClean >= SURFACE_CLEAR_FRACTION && !respawnPending) {
     respawnPending = true;
     spray.setActive(false);
     setSprayActive(false);
+
+    // Finish flourish used to fire on the last chunk; now it marks the final
+    // wash pass that completes the surface.
+    slowMoTimer = SLOW_MO_DURATION;
+    timescale = SLOW_MO_SCALE;
+    caTimer = 0.3;
 
     const { parScore, parTime } = computeParForWave(waveNumber, currentWavePieceCount);
     const rating = computeStars({ ...ui.getWaveStats(), parScore, parTime });

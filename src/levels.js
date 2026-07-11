@@ -2,8 +2,8 @@
 // spawn-region patterns). Levels are wave-indexed reskins/structural variety —
 // difficulty itself stays driven by dirtSystem's existing wave-indexed formulas.
 
-const FIELD_HALF_W = 40; // matches dirtSystem.spawn()'s existing randFloat(-40, 40) — the
-const FIELD_HALF_H = 30; // full pannable field; only "Full Field" itself uses this directly.
+export const FIELD_HALF_W = 40; // matches dirtSystem.spawn()'s existing randFloat(-40, 40) — the
+export const FIELD_HALF_H = 30; // full pannable field; only "Full Field" itself uses this directly.
 
 // Non-full-field shapes are sized against the camera's default (unpanned)
 // visible frustum, not the full pannable field — empirically calibrated: the

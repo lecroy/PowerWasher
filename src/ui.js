@@ -98,6 +98,11 @@ export class UI {
     this._maxCombo = 0;
     this._hitsThisWave = 0;
 
+    // Surface-wash objective (the actual win condition). Normalized 0..1
+    // against the win threshold by setSurfaceProgress() so it can reach 100%.
+    this._surfaceClean = 0;
+    this._surfaceComplete = false;
+
     // Pressure Surge state. Gameplay reads this through powerActive.
     this._powerBuildup = 0;
     this._powerActive = false;
@@ -212,7 +217,8 @@ export class UI {
     this.comboEl.appendChild(comboBarWrap);
     scorePod.append(scoreHeading, this.scoreEl, this.comboEl);
 
-    // Center bridge: wave identity and debris objective.
+    // Center bridge: wave identity and surface-wash objective. Debris counts
+    // are shown here too, but only as bonus targets — never the win condition.
     const objectivePod = element('section', { id: 'hud-objective-pod', className: 'hud-pod' });
     objectivePod.setAttribute('aria-label', 'Current wave objective');
     const objectiveHeading = element('div', { id: 'objective-heading' });
@@ -238,18 +244,18 @@ export class UI {
 
     this._objectiveProgressWrap = element('div', { id: 'objective-progress-wrap' });
     this._objectiveProgressWrap.setAttribute('role', 'progressbar');
-    this._objectiveProgressWrap.setAttribute('aria-label', 'Debris clearance');
+    this._objectiveProgressWrap.setAttribute('aria-label', 'Surface clearance');
     this._objectiveProgressWrap.setAttribute('aria-valuemin', '0');
     this._objectiveProgressWrap.setAttribute('aria-valuemax', '100');
     this._objectiveProgressEl = element('div', { id: 'objective-progress' });
     this._objectiveProgressWrap.appendChild(this._objectiveProgressEl);
 
     const objectiveMeta = element('div', { id: 'objective-meta' });
-    objectiveMeta.appendChild(element('span', { text: 'DEBRIS CLEARANCE' }));
+    objectiveMeta.appendChild(element('span', { text: 'SURFACE CLEARANCE' }));
     this._remainingTargetsEl = element('span', {
       id: 'remaining-targets',
       className: 'hud-fixed-number',
-      text: '00 ACTIVE',
+      text: '00 BONUS',
     });
     objectiveMeta.appendChild(this._remainingTargetsEl);
     objectivePod.append(objectiveHeading, this._objectiveProgressWrap, objectiveMeta);
@@ -389,6 +395,8 @@ export class UI {
     this._waveStartTime = performance.now();
     this._maxCombo = 0;
     this._hitsThisWave = 0;
+    this._surfaceClean = 0;
+    this._surfaceComplete = false;
 
     this.waveEl.textContent = String(waveNumber).padStart(2, '0');
     this._levelNameEl.textContent = context.levelName || 'ACTIVE SURFACE';
@@ -398,8 +406,8 @@ export class UI {
     this._renderObjective();
   }
 
-  // Keeps the objective honest when streamed debris or split clusters change
-  // the number of active targets after the wave's initial spawn.
+  // Keeps the bonus counter honest when streamed debris or split clusters
+  // change the number of active targets after the wave's initial spawn.
   syncTargets(remaining) {
     const active = Math.max(0, Math.floor(remaining));
     const totalPieces = Math.max(this._totalPieces, active + this._hitsThisWave);
@@ -416,22 +424,34 @@ export class UI {
     this._renderObjective();
   }
 
+  // fraction: raw mask coverage 0..1; winFraction: the completion threshold.
+  // Display normalizes against the threshold so a finished-looking surface
+  // honestly reads 100% instead of stalling at 97%.
+  setSurfaceProgress(fraction, winFraction = 1) {
+    const normalized = Math.min(1, winFraction > 0 ? fraction / winFraction : fraction);
+    if (normalized === this._surfaceClean) return;
+    this._surfaceClean = normalized;
+    this._renderObjective();
+  }
+
   _renderObjective() {
-    const complete = this._totalPieces > 0 && this._remaining === 0;
-    const denominator = Math.max(1, this._totalPieces);
-    const clearance = complete ? 1 : Math.min(0.99, this._hitsThisWave / denominator);
+    const clearance = this._surfaceComplete ? 1 : Math.min(0.99, this._surfaceClean);
     const percent = Math.round(clearance * 100);
 
     this._clearanceEl.textContent = `${percent}%`;
-    this._remainingTargetsEl.textContent = complete
-      ? 'AREA CLEAR'
-      : `${String(this._remaining).padStart(2, '0')} ACTIVE`;
     this._objectiveProgressEl.style.width = `${percent}%`;
     this._objectiveProgressWrap.setAttribute('aria-valuenow', String(percent));
     this._objectiveProgressWrap.setAttribute(
       'aria-valuetext',
-      complete ? 'Area clear' : `${this._remaining} debris targets active`,
+      this._surfaceComplete ? 'Surface clear' : `Surface ${percent} percent clear`,
     );
+
+    // Debris feeds score, combos, and Pressure Surge — never the objective.
+    this._remainingTargetsEl.textContent = this._surfaceComplete
+      ? 'AREA CLEAR'
+      : (this._remaining > 0
+        ? `${String(this._remaining).padStart(2, '0')} BONUS`
+        : 'BONUS SWEPT');
   }
 
   update(delta) {
@@ -640,6 +660,8 @@ export class UI {
   endWaveState() {
     this.endPowerJetUI();
     this._resetCombo();
+    this._surfaceComplete = true;
+    this._renderObjective();
   }
 
   hideCleanMessage() {
