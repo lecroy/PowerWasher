@@ -18,10 +18,35 @@ const MASK_H    = REGION_WORLD_H;
 // Completion tracking samples the clean mask on a coarse grid instead of all
 // ~1M texels: one probe every CLEAN_SAMPLE_STRIDE texels in each direction is
 // far finer than the stamp lens, so no cleanable spot can slip between probes.
-const CLEAN_SAMPLE_STRIDE = 4;
+const CLEAN_SAMPLE_STRIDE = 2;
 // A texel counts as clean once it crosses the shader's smoothstep(0.28, 0.52)
 // upper edge — the point where the surface *looks* fully washed.
 const CLEAN_BYTE = Math.ceil(0.52 * 255);
+
+// Displaced grime collects in a lightweight half-resolution gameplay mask.
+// CLEAN_SAMPLE_STRIDE is also two, so each completion probe maps exactly to one
+// buildup texel while active uploads remain limited to 256 KiB.
+const BUILDUP_SIZE = MASK_SIZE / CLEAN_SAMPLE_STRIDE;
+const BUILDUP_CLEAN_BYTE = 8;
+const BUILDUP_MAX_BYTE = 72;
+const BUILDUP_DEPOSIT_FRACTION = 0.075;
+const BUILDUP_CLEAR_RATE = 255 / 0.08;
+const BUILDUP_INNER_RADIUS = 0.52;
+const BUILDUP_PEAK_RADIUS = 0.82;
+const BUILDUP_OUTER_RADIUS = 1.05;
+const BUILDUP_CELL_W = MASK_W / BUILDUP_SIZE;
+const BUILDUP_CELL_H = MASK_H / BUILDUP_SIZE;
+
+// Short-lived pressure waves are analytic shader pulses, deliberately separate
+// from the permanent clean and buildup masks. Eight fixed slots cover the full
+// 0.32s lifetime at the movement-triggered 0.04s cadence.
+const IMPACT_PULSE_CAPACITY = 8;
+const IMPACT_PULSE_LIFETIME = 0.32;
+const IMPACT_EMIT_INTERVAL = 0.08;
+const IMPACT_MOVE_INTERVAL = 0.04;
+const IMPACT_MOVE_DISTANCE = 0.55;
+const MIN_IMPACT_PRESSURE = 0.82;
+const MAX_IMPACT_PRESSURE = 2.11;
 
 export function createSurface(scene) {
   const geometry = new THREE.PlaneGeometry(300, 300);
@@ -116,7 +141,23 @@ export function createSurface(scene) {
   const maskTexture = new THREE.DataTexture(maskData, MASK_SIZE, MASK_SIZE, THREE.RedFormat);
   maskTexture.magFilter = THREE.LinearFilter;
   maskTexture.minFilter = THREE.LinearFilter;
+  maskTexture.generateMipmaps = false;
   maskTexture.needsUpdate = true;
+
+  // Persistent displaced grime. This is intentionally independent of the
+  // clean mask: washing a buildup restores the already-earned clean progress
+  // beneath it instead of asking the player to clean the substrate twice.
+  const buildupData = new Uint8Array(BUILDUP_SIZE * BUILDUP_SIZE);
+  const buildupTexture = new THREE.DataTexture(
+    buildupData,
+    BUILDUP_SIZE,
+    BUILDUP_SIZE,
+    THREE.RedFormat,
+  );
+  buildupTexture.magFilter = THREE.LinearFilter;
+  buildupTexture.minFilter = THREE.LinearFilter;
+  buildupTexture.generateMipmaps = false;
+  buildupTexture.needsUpdate = true;
 
   // Canonical playable-region mask supplied by levels.js. Rendering,
   // completion, debris placement, and boundary classification all read the
@@ -139,25 +180,201 @@ export function createSurface(scene) {
   // 1.0 would take to fully clean a spot — lower tiers take proportionally longer.
   const NOMINAL_PASS_TIME = 0.15; // seconds
   const POWER_JET_RATE = 255 / 0.02; // near-instant full clear while Power Jet is active
-  let stampHalfL_px = 22; // tier-0 defaults, overwritten by setStampParams()
-  let stampHalfH_px = 5;
-  let stampRate = 0.22 * 255 / NOMINAL_PASS_TIME; // intensity gained per second at texel center
+  let stampHalfL_px = 16; // tier-0 defaults, overwritten by setStampParams()
+  let stampHalfH_px = 4;
+  let stampRate = 0.18 * 255 / NOMINAL_PASS_TIME; // intensity gained per second at texel center
+
+  const washPulseUniforms = Array.from(
+    { length: IMPACT_PULSE_CAPACITY },
+    () => new THREE.Vector4(0, 0, -1000, 0),
+  );
+  const washFlowUniforms = Array.from(
+    { length: IMPACT_PULSE_CAPACITY },
+    () => new THREE.Vector4(0, 1, 0, 2.2),
+  );
+  const impactLocalHit = new THREE.Vector3();
+  const impactLocalDirection = new THREE.Vector3();
+  const stampLocalHit = new THREE.Vector3();
+  const impactLastPoint = new THREE.Vector2();
+  let impactClock = 0;
+  let impactWriteIndex = 0;
+  let impactLatestIndex = -1;
+  let impactLastEmitTime = -Infinity;
+  let impactHasLastPoint = false;
+  let impactInputActive = false;
+  let impactEmissionCount = 0;
+
+  function clearImpactPulses() {
+    for (let i = 0; i < IMPACT_PULSE_CAPACITY; i++) {
+      washPulseUniforms[i].set(0, 0, -1000, 0);
+      washFlowUniforms[i].set(0, 1, 0, 2.2);
+    }
+    impactClock = 0;
+    impactWriteIndex = 0;
+    impactLatestIndex = -1;
+    impactLastEmitTime = -Infinity;
+    impactHasLastPoint = false;
+    impactInputActive = false;
+    impactEmissionCount = 0;
+  }
 
   // Level-completion coverage: mask texel indices sampled inside the current
   // play region, rebuilt on setRegion(). cleanFraction() only rescans when the
   // mask has actually changed since the last query (stamp/reset set the flag).
   let cleanSampleIndices = new Uint32Array(0);
+  let cleanSampleBuildupIndices = new Uint32Array(0);
   let cleanSampleSectors = new Uint8Array(0);
+  let cleanSectorSampleIndices = Array.from({ length: 9 }, () => new Uint32Array(0));
   let cleanSectorTotals = new Uint32Array(9);
   let cleanFractionCache = 0;
   let cleanMinSectorCache = 0;
   let cleanSamplesDirty = false;
   const cleanStatusCache = { global: 0, minSector: 0 };
   let currentRegionInfo = null;
+  let currentRegion = null;
+
+  let buildupNonZeroCount = 0;
+  let buildupTotalMass = 0;
+  let buildupDepositedMass = 0;
+  let buildupClearedMass = 0;
+  let buildupLatestRemovedMass = 0;
+  let buildupLatestDepositedMass = 0;
+  let buildupLatestClearedMass = 0;
+  let buildupDepositCarry = 0;
+
+  function maskHash(px, py) {
+    let hash = Math.imul(px + 1, 0x1f123bb5) ^ Math.imul(py + 1, 0x5f356495);
+    hash ^= hash >>> 16;
+    return hash >>> 0;
+  }
+
+  function resetBuildup() {
+    buildupData.fill(0);
+    buildupTexture.needsUpdate = true;
+    buildupNonZeroCount = 0;
+    buildupTotalMass = 0;
+    buildupDepositedMass = 0;
+    buildupClearedMass = 0;
+    buildupLatestRemovedMass = 0;
+    buildupLatestDepositedMass = 0;
+    buildupLatestClearedMass = 0;
+    buildupDepositCarry = 0;
+  }
+
+  function changeBuildup(idx, nextValue) {
+    const previous = buildupData[idx];
+    const next = Math.max(0, Math.min(BUILDUP_MAX_BYTE, Math.round(nextValue)));
+    if (previous === next) return 0;
+    if (previous === 0 && next > 0) buildupNonZeroCount++;
+    if (previous > 0 && next === 0) buildupNonZeroCount--;
+    buildupData[idx] = next;
+    buildupTotalMass += next - previous;
+    return next - previous;
+  }
+
+  function buildupCellWeight(px, py, centerX, centerY) {
+    const dx = (px + 0.5 - centerX) * BUILDUP_CELL_W;
+    const dy = (py + 0.5 - centerY) * BUILDUP_CELL_H;
+    const radius = Math.hypot(dx, dy);
+    if (radius <= BUILDUP_INNER_RADIUS || radius >= BUILDUP_OUTER_RADIUS) return 0;
+
+    if (currentRegion) {
+      const logicalX = (px + 0.5) / BUILDUP_SIZE * MASK_W - MASK_W / 2;
+      const logicalY = (py + 0.5) / BUILDUP_SIZE * MASK_H - MASK_H / 2;
+      if (!regionContains(currentRegion, logicalX, logicalY)) return 0;
+    }
+
+    const radialWeight = radius < BUILDUP_PEAK_RADIUS
+      ? (radius - BUILDUP_INNER_RADIUS) / (BUILDUP_PEAK_RADIUS - BUILDUP_INNER_RADIUS)
+      : (BUILDUP_OUTER_RADIUS - radius) / (BUILDUP_OUTER_RADIUS - BUILDUP_PEAK_RADIUS);
+    // Stable breakup avoids a mathematically perfect ring without introducing
+    // frame-order-dependent Math.random() state.
+    const breakup = 0.35 + 0.65 * (maskHash(px, py) / 0x100000000);
+    return radialWeight * breakup;
+  }
+
+  function clearBuildupAt(centerX, centerY, delta) {
+    const halfL = Math.max(0.5, stampHalfL_px * BUILDUP_SIZE / MASK_SIZE);
+    const halfH = Math.max(0.5, stampHalfH_px * BUILDUP_SIZE / MASK_SIZE);
+    const minX = Math.max(0, Math.floor(centerX - halfL - 1));
+    const maxX = Math.min(BUILDUP_SIZE - 1, Math.ceil(centerX + halfL + 1));
+    const minY = Math.max(0, Math.floor(centerY - halfH - 1));
+    const maxY = Math.min(BUILDUP_SIZE - 1, Math.ceil(centerY + halfH + 1));
+    let cleared = 0;
+
+    for (let py = minY; py <= maxY; py++) {
+      const dy = py + 0.5 - centerY;
+      for (let px = minX; px <= maxX; px++) {
+        const dx = px + 0.5 - centerX;
+        const nx = dx / halfL;
+        if (Math.abs(nx) > 1) continue;
+        const maxDy = halfH * (1 - nx * nx);
+        if (Math.abs(dy) > maxDy) continue;
+        const ndSq = nx * nx + (dy / halfH) * (dy / halfH);
+        const clearAmount = Math.round(Math.max(0, 1 - ndSq) * BUILDUP_CLEAR_RATE * delta);
+        if (clearAmount <= 0) continue;
+        const idx = py * BUILDUP_SIZE + px;
+        const changed = changeBuildup(idx, buildupData[idx] - clearAmount);
+        if (changed < 0) cleared -= changed;
+      }
+    }
+    return cleared;
+  }
+
+  function depositBuildupAt(centerX, centerY, removedMass) {
+    if (removedMass <= 0) return 0;
+
+    const radiusX = Math.ceil(BUILDUP_OUTER_RADIUS / BUILDUP_CELL_W) + 1;
+    const radiusY = Math.ceil(BUILDUP_OUTER_RADIUS / BUILDUP_CELL_H) + 1;
+    const minX = Math.max(0, Math.floor(centerX - radiusX));
+    const maxX = Math.min(BUILDUP_SIZE - 1, Math.ceil(centerX + radiusX));
+    const minY = Math.max(0, Math.floor(centerY - radiusY));
+    const maxY = Math.min(BUILDUP_SIZE - 1, Math.ceil(centerY + radiusY));
+    let totalWeight = 0;
+
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        totalWeight += buildupCellWeight(px, py, centerX, centerY);
+      }
+    }
+    if (totalWeight <= 0) {
+      buildupDepositCarry = 0;
+      return 0;
+    }
+
+    const available = buildupDepositCarry + removedMass * BUILDUP_DEPOSIT_FRACTION;
+    const budget = Math.floor(available);
+    buildupDepositCarry = available - budget;
+    if (budget <= 0) return 0;
+
+    let cumulativeWeight = 0;
+    let assigned = 0;
+    let deposited = 0;
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        const weight = buildupCellWeight(px, py, centerX, centerY);
+        if (weight <= 0) continue;
+        cumulativeWeight += weight;
+        const target = Math.min(
+          budget,
+          Math.floor(budget * cumulativeWeight / totalWeight + 1e-9),
+        );
+        const requested = target - assigned;
+        assigned = target;
+        if (requested <= 0) continue;
+        const idx = py * BUILDUP_SIZE + px;
+        const changed = changeBuildup(idx, buildupData[idx] + requested);
+        if (changed > 0) deposited += changed;
+      }
+    }
+    return deposited;
+  }
 
   function rebuildCleanSamples(region) {
     const indices = [];
+    const buildupIndices = [];
     const sectors = [];
+    const sectorIndices = Array.from({ length: 9 }, () => []);
     const sectorTotals = new Uint32Array(9);
     const bounds = region.bounds;
     const spanX = Math.max(0.001, bounds.maxX - bounds.minX);
@@ -168,15 +385,31 @@ export function createSurface(scene) {
         const lx = (px + 0.5) / MASK_SIZE * MASK_W - MASK_W / 2;
         if (!regionContains(region, lx, ly)) continue;
         indices.push(py * MASK_SIZE + px);
+        const buildupX = Math.min(
+          BUILDUP_SIZE - 1,
+          Math.floor((px + 0.5) / MASK_SIZE * BUILDUP_SIZE),
+        );
+        const buildupY = Math.min(
+          BUILDUP_SIZE - 1,
+          Math.floor((py + 0.5) / MASK_SIZE * BUILDUP_SIZE),
+        );
+        buildupIndices.push(buildupY * BUILDUP_SIZE + buildupX);
         const sectorX = Math.max(0, Math.min(2, Math.floor((lx - bounds.minX) / spanX * 3)));
         const sectorY = Math.max(0, Math.min(2, Math.floor((ly - bounds.minY) / spanY * 3)));
         const sector = sectorY * 3 + sectorX;
         sectors.push(sector);
+        sectorIndices[sector].push(py * MASK_SIZE + px);
         sectorTotals[sector]++;
       }
     }
+    for (const bucket of sectorIndices) {
+      bucket.sort((a, b) => maskHash(a % MASK_SIZE, Math.floor(a / MASK_SIZE))
+        - maskHash(b % MASK_SIZE, Math.floor(b / MASK_SIZE)));
+    }
     cleanSampleIndices = Uint32Array.from(indices);
+    cleanSampleBuildupIndices = Uint32Array.from(buildupIndices);
     cleanSampleSectors = Uint8Array.from(sectors);
+    cleanSectorSampleIndices = sectorIndices.map((bucket) => Uint32Array.from(bucket));
     cleanSectorTotals = sectorTotals;
     cleanFractionCache = 0;
     cleanMinSectorCache = 0;
@@ -196,6 +429,7 @@ export function createSurface(scene) {
       const sectorCleaned = new Uint32Array(9);
       for (let i = 0; i < total; i++) {
         if (maskData[cleanSampleIndices[i]] < CLEAN_BYTE) continue;
+        if (buildupData[cleanSampleBuildupIndices[i]] > BUILDUP_CLEAN_BYTE) continue;
         cleaned++;
         sectorCleaned[cleanSampleSectors[i]]++;
       }
@@ -221,7 +455,11 @@ export function createSurface(scene) {
       fogFar:       { value: 65.0 },
       panOffset:    { value: new THREE.Vector2(0, 0) },
       cleanMask:    { value: maskTexture },
+      buildupMask:  { value: buildupTexture },
       regionMask:   { value: regionTexture },
+      washTime:     { value: 0 },
+      washPulse:    { value: washPulseUniforms },
+      washFlow:     { value: washFlowUniforms },
       dirtySurface: { value: concreteTex },
       cleanSurface: { value: polystyreneTex },
       outsideSurface: { value: grassTex },
@@ -259,7 +497,11 @@ export function createSurface(scene) {
       uniform float fogFar;
       uniform vec2  panOffset;
       uniform sampler2D cleanMask;
+      uniform sampler2D buildupMask;
       uniform sampler2D regionMask;
+      uniform float washTime;
+      uniform vec4  washPulse[${IMPACT_PULSE_CAPACITY}];
+      uniform vec4  washFlow[${IMPACT_PULSE_CAPACITY}];
       uniform sampler2D dirtySurface;
       uniform sampler2D cleanSurface;
       uniform sampler2D outsideSurface;
@@ -323,8 +565,54 @@ export function createSurface(scene) {
         );
         float rawClean = texture2D(cleanMask, maskUV).r;
         float clean    = smoothstep(0.28, 0.52, rawClean);
+        float rawBuildup = texture2D(buildupMask, maskUV).r;
 
-        vec3 playableColor = mix(dirtyColor, cleanColor, clean);
+        // A compact radial pressure front provides immediate wet/dark feedback.
+        // Persistent material displaced to its edge lives in buildupMask below.
+        float washResponse = 0.0;
+        for (int i = 0; i < ${IMPACT_PULSE_CAPACITY}; i++) {
+          vec4 pulse = washPulse[i];
+          vec4 flow = washFlow[i];
+          float age = (washTime - pulse.z) / ${IMPACT_PULSE_LIFETIME.toFixed(2)};
+          float alive = step(0.0, age) * (1.0 - step(1.0, age));
+          float t = clamp(age, 0.0, 1.0);
+          float eased = t * (2.0 - t);
+          float radius = mix(0.06, flow.w, eased);
+          float thickness = mix(0.08, 0.16, t);
+
+          vec2 offset = local - pulse.xy;
+          float radialDistance = length(offset);
+          float radialAa = max(fwidth(radialDistance) * 1.2, 0.004);
+          float ring = 1.0 - smoothstep(
+            thickness,
+            thickness + radialAa,
+            abs(radialDistance - radius)
+          );
+          float core = (1.0 - smoothstep(
+            0.0,
+            radius + thickness + radialAa,
+            radialDistance
+          )) * (1.0 - t);
+          float shape = max(ring, core * 0.55);
+          float envelope = smoothstep(0.0, 0.05, t)
+            * (1.0 - smoothstep(0.42, 1.0, t));
+          washResponse = max(washResponse, alive * shape * envelope * pulse.w);
+        }
+
+        // Wet pressure response darkens only the still-dirty contribution. A
+        // fully cleaned texel therefore remains visually and logically stable.
+        vec3 responsiveDirtyColor = dirtyColor * (1.0 - washResponse);
+        vec3 playableColor = mix(responsiveDirtyColor, cleanColor, clean);
+        // Displaced grime is darker and wetter than the base dirt and can sit
+        // over revealed substrate until a later nozzle pass clears it.
+        // Match the gameplay-clear threshold (8/255): once a pooled texel can
+        // block completion it gets a readable minimum dark lip, then deepens
+        // smoothly as more displaced material collects there.
+        float buildupGate = smoothstep(0.027, 0.037, rawBuildup);
+        float buildupBody = smoothstep(0.032, 0.22, rawBuildup);
+        float buildupVisible = buildupGate * mix(0.18, 0.48, buildupBody);
+        vec3 buildupColor = dirtyColor * 0.48;
+        playableColor = mix(playableColor, buildupColor, buildupVisible);
 
         // Grass owns every zero in the canonical region mask. Linear sampling
         // plus derivatives gives authored circles and arbitrary maze corridors
@@ -449,6 +737,10 @@ export function createSurface(scene) {
       }
       regionData.set(region.data);
       regionTexture.needsUpdate = true;
+      clearImpactPulses();
+      resetBuildup();
+      material.uniforms.washTime.value = impactClock;
+      currentRegion = region;
       currentRegionInfo = {
         signature: region.signature,
         archetype: region.archetype,
@@ -480,23 +772,94 @@ export function createSurface(scene) {
         : (tier.stampFraction * 255 / NOMINAL_PASS_TIME) / resistance;
     },
 
+    // Update the visual-only pressure response. Callers pass raw (unscaled)
+    // frame time so completion slow motion cannot make the brief contact pulse
+    // linger. Persistent displaced grime is handled by stamp().
+    updateImpact(active, worldHit, panX, panY, incomingDirection, pressure, delta) {
+      const elapsed = Number.isFinite(delta) ? Math.max(0, Math.min(delta, 0.1)) : 0;
+      impactClock += elapsed;
+      material.uniforms.washTime.value = impactClock;
+
+      if (!active || !worldHit) {
+        impactInputActive = false;
+        impactHasLastPoint = false;
+        return;
+      }
+
+      impactLocalHit.copy(worldHit).applyQuaternion(invQ);
+      const logicalX = impactLocalHit.x + (Number.isFinite(panX) ? panX : 0);
+      const logicalY = impactLocalHit.y + (Number.isFinite(panY) ? panY : 0);
+
+      if (incomingDirection) {
+        impactLocalDirection.copy(incomingDirection).applyQuaternion(invQ);
+      } else {
+        impactLocalDirection.set(0, 0, 0);
+      }
+      const tangentLength = Math.hypot(impactLocalDirection.x, impactLocalDirection.y);
+      let directionX = 0;
+      let directionY = 1;
+      if (tangentLength > 0.0001) {
+        directionX = impactLocalDirection.x / tangentLength;
+        directionY = impactLocalDirection.y / tangentLength;
+      }
+      const directionality = THREE.MathUtils.smoothstep(tangentLength, 0.05, 0.35);
+      const normalizedPressure = THREE.MathUtils.clamp(
+        ((Number.isFinite(pressure) ? pressure : MIN_IMPACT_PRESSURE) - MIN_IMPACT_PRESSURE)
+          / (MAX_IMPACT_PRESSURE - MIN_IMPACT_PRESSURE),
+        0,
+        1,
+      );
+      const strength = THREE.MathUtils.lerp(0.10, 0.16, normalizedPressure);
+      const maxRadius = THREE.MathUtils.lerp(0.95, 1.25, normalizedPressure);
+      const sinceEmit = impactClock - impactLastEmitTime;
+      const dx = logicalX - impactLastPoint.x;
+      const dy = logicalY - impactLastPoint.y;
+      const movedEnough = !impactHasLastPoint
+        || dx * dx + dy * dy >= IMPACT_MOVE_DISTANCE * IMPACT_MOVE_DISTANCE;
+      const shouldEmit = !impactInputActive
+        || sinceEmit >= IMPACT_EMIT_INTERVAL
+        || (movedEnough && sinceEmit >= IMPACT_MOVE_INTERVAL);
+
+      impactInputActive = true;
+      if (!shouldEmit) return;
+
+      const slot = impactWriteIndex;
+      washPulseUniforms[slot].set(logicalX, logicalY, impactClock, strength);
+      washFlowUniforms[slot].set(directionX, directionY, directionality, maxRadius);
+      impactLastPoint.set(logicalX, logicalY);
+      impactHasLastPoint = true;
+      impactLastEmitTime = impactClock;
+      impactLatestIndex = slot;
+      impactWriteIndex = (slot + 1) % IMPACT_PULSE_CAPACITY;
+      impactEmissionCount++;
+    },
+
     // worldHit: THREE.Vector3 from the surface plane raycaster hit
     // panX/panY: current pan offset so the stamp tracks the scrolled grid
     // delta: frame time — fill amount scales continuously with dwell time
     stamp(worldHit, panX, panY, delta) {
       // Convert world hit → surface local coords
-      const local = worldHit.clone().applyQuaternion(invQ);
+      const local = stampLocalHit.copy(worldHit).applyQuaternion(invQ);
       // Offset by pan so the clean trail scrolls with the grid
       const lx = local.x + panX;
       const ly = local.y + panY;
+      const elapsed = Number.isFinite(delta) ? Math.max(0, delta) : 0;
 
       // Convert to texel coords
       const cx = (lx + MASK_W / 2) / MASK_W * MASK_SIZE;
       const cy = (ly + MASK_H / 2) / MASK_H * MASK_SIZE;
+      const buildupCenterX = (lx + MASK_W / 2) / MASK_W * BUILDUP_SIZE;
+      const buildupCenterY = (ly + MASK_H / 2) / MASK_H * BUILDUP_SIZE;
+
+      // Existing edge buildup is washed first. Freshly displaced material is
+      // deposited afterward, so a moving pass can leave a slight persistent
+      // lip while continued dwell on an already-clean spot converges to zero.
+      const clearedMass = clearBuildupAt(buildupCenterX, buildupCenterY, elapsed);
 
       // Lens-shaped stamp matching the nozzle sliver (elongated along local X).
       const halfL_px = stampHalfL_px;
       const halfH_px = stampHalfH_px;
+      let removedMass = 0;
       for (let dy = -halfH_px; dy <= halfH_px; dy++) {
         for (let dx = -halfL_px; dx <= halfL_px; dx++) {
           const nx = dx / halfL_px;
@@ -506,18 +869,47 @@ export function createSurface(scene) {
           const px = Math.round(cx + dx);
           const py = Math.round(cy + dy);
           if (px < 0 || px >= MASK_SIZE || py < 0 || py >= MASK_SIZE) continue;
+          if (currentRegion) {
+            const sampleX = (px + 0.5) / MASK_SIZE * MASK_W - MASK_W / 2;
+            const sampleY = (py + 0.5) / MASK_SIZE * MASK_H - MASK_H / 2;
+            if (!regionContains(currentRegion, sampleX, sampleY)) continue;
+          }
           const idx = py * MASK_SIZE + px;
-          const nd = Math.sqrt((dx / halfL_px) * (dx / halfL_px) + (dy / halfH_px) * (dy / halfH_px));
-          maskData[idx] = Math.min(255, maskData[idx] + Math.round((1 - nd * nd) * stampRate * delta));
+          const ndSq = (dx / halfL_px) * (dx / halfL_px)
+            + (dy / halfH_px) * (dy / halfH_px);
+          const added = Math.round(Math.max(0, 1 - ndSq) * stampRate * elapsed);
+          if (added <= 0) continue;
+          const previous = maskData[idx];
+          const next = Math.min(255, previous + added);
+          maskData[idx] = next;
+          removedMass += next - previous;
         }
       }
-      maskTexture.needsUpdate = true;
-      cleanSamplesDirty = true;
+      const depositedMass = depositBuildupAt(
+        buildupCenterX,
+        buildupCenterY,
+        removedMass,
+      );
+
+      buildupLatestRemovedMass = removedMass;
+      buildupLatestDepositedMass = depositedMass;
+      buildupLatestClearedMass = clearedMass;
+      buildupDepositedMass += depositedMass;
+      buildupClearedMass += clearedMass;
+
+      if (removedMass > 0) maskTexture.needsUpdate = true;
+      if (clearedMass > 0 || depositedMass > 0) buildupTexture.needsUpdate = true;
+      if (removedMass > 0 || clearedMass > 0 || depositedMass > 0) {
+        cleanSamplesDirty = true;
+      }
     },
 
     resetMask() {
       maskData.fill(0);
       maskTexture.needsUpdate = true;
+      clearImpactPulses();
+      resetBuildup();
+      material.uniforms.washTime.value = impactClock;
       cleanFractionCache = 0;
       cleanMinSectorCache = 0;
       cleanStatusCache.global = 0;
@@ -525,17 +917,78 @@ export function createSurface(scene) {
       cleanSamplesDirty = false;
     },
 
+    // DEV/test helper: wash a deterministic fraction of the playable region,
+    // distributed across every sector. Completion probes receive exact quotas
+    // so small authored jobs and large generated jobs exercise the same target.
     debugFillCleanMask(fraction = 1) {
-      const columns = Math.round(MASK_SIZE * THREE.MathUtils.clamp(fraction, 0, 1));
+      const target = THREE.MathUtils.clamp(fraction, 0, 1);
       maskData.fill(0);
-      for (let py = 0; py < MASK_SIZE; py++) {
-        maskData.fill(255, py * MASK_SIZE, py * MASK_SIZE + columns);
+      resetBuildup();
+      if (currentRegion && target > 0) {
+        const threshold = Math.floor(target * 0x100000000);
+        for (let py = 0; py < MASK_SIZE; py++) {
+          const ly = (py + 0.5) / MASK_SIZE * MASK_H - MASK_H / 2;
+          for (let px = 0; px < MASK_SIZE; px++) {
+            const lx = (px + 0.5) / MASK_SIZE * MASK_W - MASK_W / 2;
+            if (!regionContains(currentRegion, lx, ly)) continue;
+            // A stable integer hash scatters clean texels uniformly without
+            // introducing Math.random() into repeatable browser tests.
+            if (target >= 1 || maskHash(px, py) < threshold) {
+              maskData[py * MASK_SIZE + px] = 255;
+            }
+          }
+        }
+      }
+      // Override the sampled probes with an exact per-sector quota. The hash
+      // fill above preserves a representative visual; these points make the
+      // measured global and minimum-sector fractions deterministic.
+      for (const bucket of cleanSectorSampleIndices) {
+        const quota = Math.round(bucket.length * target);
+        for (let i = 0; i < bucket.length; i++) {
+          maskData[bucket[i]] = i < quota ? 255 : 0;
+        }
       }
       maskTexture.needsUpdate = true;
       cleanSamplesDirty = true;
     },
 
+    debugBuildupAt(logicalX, logicalY) {
+      if (!Number.isFinite(logicalX) || !Number.isFinite(logicalY)) return null;
+      const px = Math.floor((logicalX + MASK_W / 2) / MASK_W * BUILDUP_SIZE);
+      const py = Math.floor((logicalY + MASK_H / 2) / MASK_H * BUILDUP_SIZE);
+      if (px < 0 || px >= BUILDUP_SIZE || py < 0 || py >= BUILDUP_SIZE) {
+        return {
+          inside: false,
+          byte: 0,
+          normalized: 0,
+          countsAsClear: true,
+        };
+      }
+      const byte = buildupData[py * BUILDUP_SIZE + px];
+      return {
+        inside: true,
+        byte,
+        normalized: byte / 255,
+        countsAsClear: byte <= BUILDUP_CLEAN_BYTE,
+      };
+    },
+
     debugInfo() {
+      let activePulseCount = 0;
+      let maxActiveAge = 0;
+      for (let i = 0; i < IMPACT_PULSE_CAPACITY; i++) {
+        const pulse = washPulseUniforms[i];
+        const age = impactClock - pulse.z;
+        if (pulse.w <= 0 || age < 0 || age >= IMPACT_PULSE_LIFETIME) continue;
+        activePulseCount++;
+        maxActiveAge = Math.max(maxActiveAge, age);
+      }
+      const latestPulse = impactLatestIndex >= 0
+        ? washPulseUniforms[impactLatestIndex]
+        : null;
+      const latestFlow = impactLatestIndex >= 0
+        ? washFlowUniforms[impactLatestIndex]
+        : null;
       return {
         theme: { ...currentThemeInfo },
         outsideAssetKey: 'forest-leaves-grass',
@@ -550,6 +1003,34 @@ export function createSurface(scene) {
           bounds: { ...currentRegionInfo.bounds },
         } : null,
         clean: { ...cleanStatusCache },
+        buildup: {
+          textureSize: BUILDUP_SIZE,
+          cleanByte: BUILDUP_CLEAN_BYTE,
+          maxByte: BUILDUP_MAX_BYTE,
+          nonZeroTexels: buildupNonZeroCount,
+          totalMass: buildupTotalMass,
+          depositedMass: buildupDepositedMass,
+          clearedMass: buildupClearedMass,
+          latestRemovedMass: buildupLatestRemovedMass,
+          latestDepositedMass: buildupLatestDepositedMass,
+          latestClearedMass: buildupLatestClearedMass,
+          innerRadius: BUILDUP_INNER_RADIUS,
+          peakRadius: BUILDUP_PEAK_RADIUS,
+          outerRadius: BUILDUP_OUTER_RADIUS,
+        },
+        impact: {
+          capacity: IMPACT_PULSE_CAPACITY,
+          activePulseCount,
+          emissionCount: impactEmissionCount,
+          inputActive: impactInputActive,
+          latestPoint: latestPulse ? [latestPulse.x, latestPulse.y] : null,
+          latestDirection: latestFlow ? [latestFlow.x, latestFlow.y] : null,
+          latestDirectionality: latestFlow?.z ?? 0,
+          latestStrength: latestPulse?.w ?? 0,
+          latestMaxRadius: latestFlow?.w ?? 0,
+          maxActiveAge,
+          lifetime: IMPACT_PULSE_LIFETIME,
+        },
       };
     },
   };

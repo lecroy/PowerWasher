@@ -4,6 +4,7 @@ import {
   MAX_PRESSURE_RATING,
   NOZZLE_SHAPES,
   NOZZLE_TIERS,
+  cleaningThroughput,
   demoteShape,
   resolvePressureTier,
   shapeForStreak,
@@ -86,8 +87,88 @@ function migrateV1(parsed) {
   };
 }
 
+function reconcilePendingResult(result, pressureTier, pressureRating, shapeRank, streakCount) {
+  if (!result) return null;
+  const currentTier = tierForRank(pressureTier);
+  const pressureEvent = result.pressureEvent && typeof result.pressureEvent === 'object'
+    ? { ...result.pressureEvent, rating: pressureRating }
+    : null;
+  if (
+    pressureEvent
+    && (pressureEvent.type === 'pressure-promoted' || pressureEvent.type === 'pressure-demoted')
+  ) {
+    if (Number(pressureEvent.toTierId) !== currentTier.id) {
+      pressureEvent.type = Number(pressureEvent.delta) < 0 ? 'pressure-lost' : 'pressure-gained';
+    }
+    pressureEvent.toTierId = currentTier.id;
+    pressureEvent.toTierName = currentTier.name;
+  }
+
+  const currentShape = NOZZLE_SHAPES[shapeRank] || NOZZLE_SHAPES[0];
+  let streakEvent = result.streakEvent && typeof result.streakEvent === 'object'
+    ? { ...result.streakEvent, streakCount }
+    : null;
+  if (streakEvent?.type === 'shape-gained') {
+    streakEvent = Number(streakEvent.shape?.id) === currentShape.id
+      ? { ...streakEvent, shape: currentShape }
+      : {
+        type: 'streak-continued',
+        shape: currentShape,
+        streakCount,
+        shieldGained: !!streakEvent.shieldGained,
+      };
+  } else if (streakEvent?.type === 'demoted') {
+    streakEvent = currentShape.id > 0
+      ? { ...streakEvent, shape: currentShape }
+      : { type: 'streak-lost-no-change', shape: currentShape, streakCount };
+  } else if (streakEvent?.shape) {
+    streakEvent.shape = currentShape;
+  }
+
+  return {
+    ...result,
+    streakEvent,
+    pressureEvent,
+  };
+}
+
 function sanitizeV2(parsed) {
   const base = defaultProgress();
+  const levelIndex = safeLevel(parsed.levelIndex);
+  const streakCount = Math.max(0, Math.floor(parsed.streakCount || 0));
+  const rawLastRatedLevel = safeLevel(parsed.lastRatedLevel);
+  const rawPendingResult = parsed.pendingResult && typeof parsed.pendingResult === 'object'
+    ? parsed.pendingResult
+    : null;
+  // A banked result is only valid for the current job and its immediate next
+  // job. Stale/corrupt metadata must not count as proof of deeper progression.
+  const validPendingResult = rawPendingResult
+    && rawLastRatedLevel === levelIndex
+    && safeLevel(rawPendingResult.completedLevel) === levelIndex
+    && levelIndex < Number.MAX_SAFE_INTEGER
+    && safeLevel(rawPendingResult.nextLevel) === levelIndex + 1
+    ? rawPendingResult
+    : null;
+  const maxRatedLevel = validPendingResult ? levelIndex : Math.max(0, levelIndex - 1);
+  const lastRatedLevel = Math.min(rawLastRatedLevel, maxRatedLevel);
+  const completedLevel = validPendingResult ? levelIndex : Math.max(0, levelIndex - 1);
+  const eligiblePressureTier = NOZZLE_TIERS.reduce((eligible, tier) => {
+    return completedLevel >= tier.unlockLevel ? tier.id : eligible;
+  }, 0);
+  const earnedShapeRank = shapeForStreak(streakCount).id;
+  const shapeRank = Math.min(
+    clamp(Math.floor(parsed.shapeRank || 0), 0, NOZZLE_SHAPES.length - 1),
+    earnedShapeRank,
+  );
+  const pressureRating = clamp(Math.floor(parsed.pressureRating || 0), 0, MAX_PRESSURE_RATING);
+  const pressureTier = Math.min(tierForRank(parsed.pressureTier).id, eligiblePressureTier);
+  const pendingResult = reconcilePendingResult(
+    validPendingResult,
+    pressureTier,
+    pressureRating,
+    shapeRank,
+    streakCount,
+  );
   return {
     ...base,
     generatorVersion: Number.isSafeInteger(parsed.generatorVersion)
@@ -96,16 +177,14 @@ function sanitizeV2(parsed) {
     campaignSeed: Number.isFinite(parsed.campaignSeed)
       ? (parsed.campaignSeed >>> 0) || base.campaignSeed
       : base.campaignSeed,
-    levelIndex: safeLevel(parsed.levelIndex),
-    streakCount: Math.max(0, Math.floor(parsed.streakCount || 0)),
-    shapeRank: clamp(Math.floor(parsed.shapeRank || 0), 0, NOZZLE_SHAPES.length - 1),
+    levelIndex,
+    streakCount,
+    shapeRank,
     shields: clamp(Math.floor(parsed.shields || 0), 0, MAX_SHIELDS),
-    pressureRating: clamp(Math.floor(parsed.pressureRating || 0), 0, MAX_PRESSURE_RATING),
-    pressureTier: tierForRank(parsed.pressureTier).id,
-    lastRatedLevel: safeLevel(parsed.lastRatedLevel),
-    pendingResult: parsed.pendingResult && typeof parsed.pendingResult === 'object'
-      ? parsed.pendingResult
-      : null,
+    pressureRating,
+    pressureTier,
+    lastRatedLevel,
+    pendingResult,
   };
 }
 
@@ -146,8 +225,7 @@ export function computeParForWave(wave, pieceCount, difficulty = {}, loadout = n
   const throughput = loadout
     ? Math.max(
       0.25,
-      (loadout.stampHalfL_px * loadout.stampHalfH_px * loadout.stampFraction)
-        / (22 * 5 * 0.22),
+      cleaningThroughput(loadout) / cleaningThroughput(NOZZLE_TIERS[0]),
     )
     : 1;
   const baseSeconds = 12 + 0.9 * Math.pow(area, 0.6) + 0.08 * pieceCount;

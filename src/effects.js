@@ -4,6 +4,13 @@ const POPUP_LIFE = 1.2;
 const DEFAULT_NORMAL = new THREE.Vector3(0, Math.sin(0.35), Math.cos(0.35));
 const MIN_IMPACT_PRESSURE = 0.82;
 const MAX_IMPACT_PRESSURE = 2.11;
+const SURFACE_IMPACT_CAPACITY = 384;
+const SURFACE_IMPACT_RATE_MIN = 120;
+const SURFACE_IMPACT_RATE_MAX = 210;
+// Let the time-based emitter catch up through a low-FPS frame without turning
+// a brief hitch into an unbounded burst.
+const SURFACE_IMPACT_SPAWN_CAP = 20;
+const SURFACE_IMPACT_GRAVITY = 5.5;
 
 const SIZE_RESPONSE = {
   small:  { mass: 1.12, spin: 14, ring: 0.9,  droplets: 12, shake: 0.025 },
@@ -73,6 +80,175 @@ const dropMat = new THREE.ShaderMaterial({
   blending: THREE.AdditiveBlending,
 });
 
+// Continuous contact spray is separate from debris-destruction droplets. Its
+// fixed pool is compacted into one dynamic Points draw every frame, so a held
+// trigger never allocates particles or grows scene resources.
+const impactPointVertexShader = `
+  attribute vec3 velocity;
+  attribute float alpha;
+  attribute float size;
+  uniform float aspect;
+  uniform float pixelRatio;
+  varying float vAlpha;
+  varying vec2 vDirection;
+
+  void main() {
+    vAlpha = alpha;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 clip = projectionMatrix * mv;
+    vec4 tipMv = modelViewMatrix * vec4(position + velocity * 0.035, 1.0);
+    vec4 tipClip = projectionMatrix * tipMv;
+    vec2 projected = tipClip.xy / max(0.0001, abs(tipClip.w))
+      - clip.xy / max(0.0001, abs(clip.w));
+    projected.x *= aspect;
+    float projectedLength = length(projected);
+    vDirection = projectedLength > 0.00001
+      ? projected / projectedLength
+      : vec2(1.0, 0.0);
+    gl_PointSize = clamp(size * pixelRatio, 3.0, 22.0);
+    gl_Position = clip;
+  }
+`;
+
+const impactPointFragmentShader = `
+  varying float vAlpha;
+  varying vec2 vDirection;
+
+  void main() {
+    vec2 q = gl_PointCoord - 0.5;
+    vec2 side = vec2(-vDirection.y, vDirection.x);
+    vec2 streak = vec2(dot(q, vDirection) / 0.50, dot(q, side) / 0.18);
+    float d = length(streak);
+    if (d > 1.0) discard;
+    float feather = 1.0 - smoothstep(0.68, 1.0, d);
+    float core = 1.0 - smoothstep(0.0, 0.42, d);
+    vec3 color = mix(vec3(0.38, 0.76, 1.0), vec3(0.88, 0.98, 1.0), core);
+    gl_FragColor = vec4(color, vAlpha * feather);
+  }
+`;
+
+const impactHaloVertexShader = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const impactHaloFragmentShader = `
+  uniform float time;
+  uniform float opacity;
+  uniform float strength;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 q = vUv * 2.0 - 1.0;
+    float r = length(q);
+    if (r > 1.0) discard;
+
+    // Keep the contact bloom densest under the jet and let it thin smoothly
+    // toward the edge. None of these radial bands is hollow or travels, so the
+    // splash cannot resolve into the previous rotating spiral.
+    float core = exp(-30.0 * r * r);
+    float body = exp(-6.0 * r * r);
+    float fringe = exp(-2.0 * r * r)
+      * (1.0 - smoothstep(0.52, 1.0, r));
+    float radial = core * 0.62 + body * 0.32 + fringe * 0.10;
+
+    // Low-amplitude, stationary spokes keep the edge organic without coupling
+    // polar angle to radius. Local +X remains the projected downstream axis,
+    // but that preference is deliberately subtle and absent from the core.
+    float angle = atan(q.y, q.x + 0.00001);
+    float spokes = 0.94
+      + 0.04 * cos(angle * 12.0)
+      + 0.02 * cos(angle * 18.0);
+    float directionCos = q.x / max(r, 0.001);
+    float directionMask = smoothstep(0.16, 0.50, r);
+    float downstream = mix(
+      1.0,
+      0.92 + 0.08 * smoothstep(-0.80, 0.80, directionCos),
+      directionMask
+    );
+    float flicker = 0.96 + 0.04 * sin(time * 24.0);
+    float shape = radial * spokes * downstream * flicker;
+    float alpha = clamp(
+      shape * opacity * mix(0.76, 1.0, strength),
+      0.0,
+      1.0
+    );
+    float centerWeight = clamp(core + body * 0.25, 0.0, 1.0);
+    vec3 color = mix(
+      vec3(0.38, 0.74, 1.0),
+      vec3(0.90, 0.98, 1.0),
+      centerWeight
+    );
+    gl_FragColor = vec4(color, alpha);
+  }
+`;
+
+function makeSurfaceImpactPoints() {
+  const positions = new Float32Array(SURFACE_IMPACT_CAPACITY * 3);
+  const velocities = new Float32Array(SURFACE_IMPACT_CAPACITY * 3);
+  const alphas = new Float32Array(SURFACE_IMPACT_CAPACITY);
+  const sizes = new Float32Array(SURFACE_IMPACT_CAPACITY);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage),
+  );
+  geometry.setAttribute(
+    'velocity',
+    new THREE.BufferAttribute(velocities, 3).setUsage(THREE.DynamicDrawUsage),
+  );
+  geometry.setAttribute(
+    'alpha',
+    new THREE.BufferAttribute(alphas, 1).setUsage(THREE.DynamicDrawUsage),
+  );
+  geometry.setAttribute(
+    'size',
+    new THREE.BufferAttribute(sizes, 1).setUsage(THREE.DynamicDrawUsage),
+  );
+  geometry.setDrawRange(0, 0);
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      aspect: { value: 1 },
+      pixelRatio: { value: 1 },
+    },
+    vertexShader: impactPointVertexShader,
+    fragmentShader: impactPointFragmentShader,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.visible = false;
+  points.frustumCulled = false;
+  points.renderOrder = 9;
+  return { points, geometry, material };
+}
+
+function makeSurfaceImpactHalo() {
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      time: { value: 0 },
+      opacity: { value: 0 },
+      strength: { value: 0 },
+    },
+    vertexShader: impactHaloVertexShader,
+    fragmentShader: impactHaloFragmentShader,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 8;
+  return { mesh, material };
+}
+
 export class Effects {
   constructor(scene, camera) {
     this.scene = scene;
@@ -93,6 +269,409 @@ export class Effects {
     this._points = new THREE.Points(dropGeo, dropMat);
     this._points.renderOrder = 5;
     scene.add(this._points);
+
+    // Fixed continuous-impact simulation state. Particle state and render
+    // buffers are separate so live slots can be compacted into drawRange
+    // without moving or allocating simulation records.
+    this._surfaceImpactPositions = new Float32Array(SURFACE_IMPACT_CAPACITY * 3);
+    this._surfaceImpactVelocities = new Float32Array(SURFACE_IMPACT_CAPACITY * 3);
+    this._surfaceImpactLife = new Float32Array(SURFACE_IMPACT_CAPACITY);
+    this._surfaceImpactMaxLife = new Float32Array(SURFACE_IMPACT_CAPACITY);
+    this._surfaceImpactSizes = new Float32Array(SURFACE_IMPACT_CAPACITY);
+    this._surfaceImpactCursor = 0;
+    this._surfaceImpactCarry = 0;
+    this._surfaceImpactActive = false;
+    this._surfaceImpactActiveCount = 0;
+    this._surfaceImpactEmitted = 0;
+    this._surfaceImpactStrength = 0;
+
+    this._surfaceImpactOrigin = new THREE.Vector3();
+    this._surfaceImpactNormal = DEFAULT_NORMAL.clone().normalize();
+    this._surfaceImpactIncoming = this._surfaceImpactNormal.clone().negate();
+    this._surfaceImpactReflected = this._surfaceImpactNormal.clone();
+    this._surfaceImpactDownstream = new THREE.Vector3(0, Math.cos(0.35), -Math.sin(0.35));
+    this._surfaceImpactSide = new THREE.Vector3().crossVectors(
+      this._surfaceImpactNormal,
+      this._surfaceImpactDownstream,
+    ).normalize();
+    this._surfaceImpactScratch = new THREE.Vector3();
+    this._surfaceImpactBasis = new THREE.Matrix4();
+
+    const impactRenderer = makeSurfaceImpactPoints();
+    this._surfaceImpactPoints = impactRenderer.points;
+    this._surfaceImpactGeometry = impactRenderer.geometry;
+    this._surfaceImpactMaterial = impactRenderer.material;
+    scene.add(this._surfaceImpactPoints);
+
+    const haloRenderer = makeSurfaceImpactHalo();
+    this._surfaceImpactHalo = haloRenderer.mesh;
+    this._surfaceImpactHaloMaterial = haloRenderer.material;
+    this._surfaceImpactHaloOpacity = 0;
+    scene.add(this._surfaceImpactHalo);
+  }
+
+  // Continuous surface-contact feedback. Call once per frame, including with
+  // active=false after release, so emission stops immediately while the last
+  // airborne droplets and contact halo finish their bounded fade.
+  surfaceImpact(active, position, normal, incomingDirection, pressure = 1, delta = 0) {
+    const valid = !!active && !!position && !!normal;
+    this._surfaceImpactActive = valid;
+    if (!valid) {
+      this._surfaceImpactCarry = 0;
+      return;
+    }
+
+    this._surfaceImpactOrigin.copy(position);
+    this._surfaceImpactNormal.copy(normal);
+    if (this._surfaceImpactNormal.lengthSq() < 0.0001) {
+      this._surfaceImpactNormal.copy(DEFAULT_NORMAL);
+    }
+    this._surfaceImpactNormal.normalize();
+
+    if (incomingDirection?.lengthSq() > 0.0001) {
+      this._surfaceImpactIncoming.copy(incomingDirection).normalize();
+    } else {
+      this._surfaceImpactIncoming.copy(this._surfaceImpactNormal).negate();
+    }
+
+    const incomingNormal = this._surfaceImpactIncoming.dot(this._surfaceImpactNormal);
+    this._surfaceImpactReflected.copy(this._surfaceImpactIncoming)
+      .reflect(this._surfaceImpactNormal)
+      .normalize();
+    const reflectedOutward = this._surfaceImpactReflected.dot(this._surfaceImpactNormal);
+    if (reflectedOutward < 0.02) {
+      this._surfaceImpactReflected.addScaledVector(
+        this._surfaceImpactNormal,
+        0.02 - reflectedOutward,
+      ).normalize();
+    }
+
+    // Reflection preserves the incident tangential component. Use that
+    // downstream projection as the fan axis so this near-head-on camera does
+    // not send the whole visual straight back toward the viewer.
+    this._surfaceImpactScratch.copy(this._surfaceImpactIncoming)
+      .addScaledVector(this._surfaceImpactNormal, -incomingNormal);
+    if (this._surfaceImpactScratch.lengthSq() < 0.0001) {
+      this._surfaceImpactScratch.copy(this._surfaceImpactDownstream)
+        .addScaledVector(
+          this._surfaceImpactNormal,
+          -this._surfaceImpactDownstream.dot(this._surfaceImpactNormal),
+        );
+    }
+    if (this._surfaceImpactScratch.lengthSq() < 0.0001) {
+      this._surfaceImpactScratch.set(0, 1, 0)
+        .addScaledVector(this._surfaceImpactNormal, -this._surfaceImpactNormal.y);
+    }
+    if (this._surfaceImpactScratch.lengthSq() < 0.0001) {
+      this._surfaceImpactScratch.set(1, 0, 0)
+        .addScaledVector(this._surfaceImpactNormal, -this._surfaceImpactNormal.x);
+    }
+    this._surfaceImpactDownstream.copy(this._surfaceImpactScratch).normalize();
+    this._surfaceImpactSide.crossVectors(
+      this._surfaceImpactNormal,
+      this._surfaceImpactDownstream,
+    ).normalize();
+
+    const p = THREE.MathUtils.clamp(pressure, 0.65, 2.2);
+    this._surfaceImpactStrength = THREE.MathUtils.clamp(
+      (p - MIN_IMPACT_PRESSURE) / (MAX_IMPACT_PRESSURE - MIN_IMPACT_PRESSURE),
+      0,
+      1,
+    );
+
+    // Orient local +X downstream, local +Y sideways, and local +Z off the
+    // surface. A small normal offset prevents contact-plane z-fighting.
+    this._surfaceImpactHalo.position.copy(this._surfaceImpactOrigin)
+      .addScaledVector(this._surfaceImpactNormal, 0.045);
+    this._surfaceImpactBasis.makeBasis(
+      this._surfaceImpactDownstream,
+      this._surfaceImpactSide,
+      this._surfaceImpactNormal,
+    );
+    this._surfaceImpactHalo.quaternion.setFromRotationMatrix(this._surfaceImpactBasis);
+    const haloRadius = THREE.MathUtils.lerp(0.78, 1.1, this._surfaceImpactStrength);
+    this._surfaceImpactHalo.scale.set(haloRadius * 1.05, haloRadius, 1);
+    const frameDelta = THREE.MathUtils.clamp(Number(delta) || 0, 0, 0.1);
+    const haloTarget = THREE.MathUtils.lerp(0.62, 0.88, this._surfaceImpactStrength);
+    const haloResponse = 1 - Math.exp(-28 * frameDelta);
+    this._surfaceImpactHaloOpacity += (
+      haloTarget - this._surfaceImpactHaloOpacity
+    ) * haloResponse;
+    this._surfaceImpactHaloMaterial.uniforms.strength.value = this._surfaceImpactStrength;
+    this._surfaceImpactHalo.visible = true;
+
+    const emissionRate = THREE.MathUtils.lerp(
+      SURFACE_IMPACT_RATE_MIN,
+      SURFACE_IMPACT_RATE_MAX,
+      this._surfaceImpactStrength,
+    );
+    this._surfaceImpactCarry = Math.min(
+      SURFACE_IMPACT_SPAWN_CAP + 0.999,
+      this._surfaceImpactCarry + emissionRate * frameDelta,
+    );
+    const emitCount = Math.min(
+      SURFACE_IMPACT_SPAWN_CAP,
+      Math.floor(this._surfaceImpactCarry),
+    );
+    this._surfaceImpactCarry -= emitCount;
+    for (let i = 0; i < emitCount; i++) this._spawnSurfaceImpactParticle();
+  }
+
+  _spawnSurfaceImpactParticle() {
+    let slot = -1;
+    for (let offset = 0; offset < SURFACE_IMPACT_CAPACITY; offset++) {
+      const candidate = (this._surfaceImpactCursor + offset) % SURFACE_IMPACT_CAPACITY;
+      if (this._surfaceImpactLife[candidate] <= 0) {
+        slot = candidate;
+        break;
+      }
+    }
+    // The configured rate/lifetime stays far below capacity, but overwriting
+    // the oldest cursor slot provides a hard safety bound after a long stall.
+    if (slot < 0) slot = this._surfaceImpactCursor;
+    this._surfaceImpactCursor = (slot + 1) % SURFACE_IMPACT_CAPACITY;
+
+    const crown = Math.random() >= 0.82;
+    const angle = crown
+      ? THREE.MathUtils.randFloatSpread(Math.PI * 2)
+      : (Math.random() + Math.random() - 1) * 0.70;
+    const lift = crown
+      ? THREE.MathUtils.randFloat(0.40, 0.85)
+      : THREE.MathUtils.randFloat(0.28, 0.58);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    let dx = this._surfaceImpactDownstream.x * cos
+      + this._surfaceImpactSide.x * sin
+      + this._surfaceImpactNormal.x * lift;
+    let dy = this._surfaceImpactDownstream.y * cos
+      + this._surfaceImpactSide.y * sin
+      + this._surfaceImpactNormal.y * lift;
+    let dz = this._surfaceImpactDownstream.z * cos
+      + this._surfaceImpactSide.z * sin
+      + this._surfaceImpactNormal.z * lift;
+    let invLength = 1 / Math.max(0.0001, Math.hypot(dx, dy, dz));
+    dx *= invLength;
+    dy *= invLength;
+    dz *= invLength;
+
+    // All particles must leave the surface. The radial crown may point behind
+    // the impact, but this normal correction keeps even its widest samples
+    // visibly airborne rather than clipping into the plane.
+    const outward = dx * this._surfaceImpactNormal.x
+      + dy * this._surfaceImpactNormal.y
+      + dz * this._surfaceImpactNormal.z;
+    if (outward < 0.08) {
+      const correction = 0.08 - outward;
+      dx += this._surfaceImpactNormal.x * correction;
+      dy += this._surfaceImpactNormal.y * correction;
+      dz += this._surfaceImpactNormal.z * correction;
+      invLength = 1 / Math.max(0.0001, Math.hypot(dx, dy, dz));
+      dx *= invLength;
+      dy *= invLength;
+      dz *= invLength;
+    }
+
+    const speed = THREE.MathUtils.randFloat(4.8, 7.4)
+      * THREE.MathUtils.lerp(0.85, 1.25, this._surfaceImpactStrength);
+    const sideJitter = THREE.MathUtils.randFloatSpread(0.18);
+    const downstreamJitter = THREE.MathUtils.randFloat(0, 0.08);
+    const normalOffset = THREE.MathUtils.randFloat(0.05, 0.075);
+    const p3 = slot * 3;
+    this._surfaceImpactPositions[p3] = this._surfaceImpactOrigin.x
+      + this._surfaceImpactSide.x * sideJitter
+      + this._surfaceImpactDownstream.x * downstreamJitter
+      + this._surfaceImpactNormal.x * normalOffset;
+    this._surfaceImpactPositions[p3 + 1] = this._surfaceImpactOrigin.y
+      + this._surfaceImpactSide.y * sideJitter
+      + this._surfaceImpactDownstream.y * downstreamJitter
+      + this._surfaceImpactNormal.y * normalOffset;
+    this._surfaceImpactPositions[p3 + 2] = this._surfaceImpactOrigin.z
+      + this._surfaceImpactSide.z * sideJitter
+      + this._surfaceImpactDownstream.z * downstreamJitter
+      + this._surfaceImpactNormal.z * normalOffset;
+    this._surfaceImpactVelocities[p3] = dx * speed;
+    this._surfaceImpactVelocities[p3 + 1] = dy * speed;
+    this._surfaceImpactVelocities[p3 + 2] = dz * speed;
+    const life = THREE.MathUtils.randFloat(0.20, 0.42);
+    this._surfaceImpactLife[slot] = life;
+    this._surfaceImpactMaxLife[slot] = life;
+    this._surfaceImpactSizes[slot] = THREE.MathUtils.randFloat(6.5, 10.5)
+      * THREE.MathUtils.lerp(0.94, 1.12, this._surfaceImpactStrength);
+    this._surfaceImpactEmitted++;
+  }
+
+  _updateSurfaceImpactParticles(delta) {
+    const step = THREE.MathUtils.clamp(Number(delta) || 0, 0, 0.1);
+    const geometry = this._surfaceImpactGeometry;
+    const renderPositions = geometry.attributes.position.array;
+    const renderVelocities = geometry.attributes.velocity.array;
+    const renderAlphas = geometry.attributes.alpha.array;
+    const renderSizes = geometry.attributes.size.array;
+    let renderCount = 0;
+
+    for (let slot = 0; slot < SURFACE_IMPACT_CAPACITY; slot++) {
+      let life = this._surfaceImpactLife[slot];
+      if (life <= 0) continue;
+      life -= step;
+      if (life <= 0) {
+        this._surfaceImpactLife[slot] = 0;
+        continue;
+      }
+      this._surfaceImpactLife[slot] = life;
+
+      const p3 = slot * 3;
+      this._surfaceImpactVelocities[p3 + 1] -= SURFACE_IMPACT_GRAVITY * step;
+      let vx = this._surfaceImpactVelocities[p3];
+      let vy = this._surfaceImpactVelocities[p3 + 1];
+      let vz = this._surfaceImpactVelocities[p3 + 2];
+      const outward = vx * this._surfaceImpactNormal.x
+        + vy * this._surfaceImpactNormal.y
+        + vz * this._surfaceImpactNormal.z;
+      if (outward < 0.04) {
+        const correction = 0.04 - outward;
+        vx += this._surfaceImpactNormal.x * correction;
+        vy += this._surfaceImpactNormal.y * correction;
+        vz += this._surfaceImpactNormal.z * correction;
+        this._surfaceImpactVelocities[p3] = vx;
+        this._surfaceImpactVelocities[p3 + 1] = vy;
+        this._surfaceImpactVelocities[p3 + 2] = vz;
+      }
+      this._surfaceImpactPositions[p3] += vx * step;
+      this._surfaceImpactPositions[p3 + 1] += vy * step;
+      this._surfaceImpactPositions[p3 + 2] += vz * step;
+
+      const r3 = renderCount * 3;
+      renderPositions[r3] = this._surfaceImpactPositions[p3];
+      renderPositions[r3 + 1] = this._surfaceImpactPositions[p3 + 1];
+      renderPositions[r3 + 2] = this._surfaceImpactPositions[p3 + 2];
+      renderVelocities[r3] = vx;
+      renderVelocities[r3 + 1] = vy;
+      renderVelocities[r3 + 2] = vz;
+      const remaining = life / this._surfaceImpactMaxLife[slot];
+      const age = 1 - remaining;
+      const fadeIn = Math.min(1, age / 0.10);
+      renderAlphas[renderCount] = 0.82 * fadeIn * Math.pow(remaining, 1.25);
+      renderSizes[renderCount] = this._surfaceImpactSizes[slot];
+      renderCount++;
+    }
+
+    geometry.setDrawRange(0, renderCount);
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.velocity.needsUpdate = true;
+    geometry.attributes.alpha.needsUpdate = true;
+    geometry.attributes.size.needsUpdate = true;
+    this._surfaceImpactActiveCount = renderCount;
+    this._surfaceImpactPoints.visible = renderCount > 0;
+    this._surfaceImpactMaterial.uniforms.aspect.value = Math.max(0.01, this.camera.aspect || 1);
+    this._surfaceImpactMaterial.uniforms.pixelRatio.value = typeof window === 'undefined'
+      ? 1
+      : Math.min(window.devicePixelRatio || 1, 2);
+  }
+
+  _updateSurfaceImpactHalo(delta) {
+    const step = THREE.MathUtils.clamp(Number(delta) || 0, 0, 0.1);
+    const uniforms = this._surfaceImpactHaloMaterial.uniforms;
+    uniforms.time.value += step;
+    if (!this._surfaceImpactActive) {
+      this._surfaceImpactHaloOpacity *= Math.exp(-9 * step);
+    }
+    uniforms.opacity.value = this._surfaceImpactHaloOpacity;
+    if (this._surfaceImpactHaloOpacity < 0.008) {
+      this._surfaceImpactHaloOpacity = 0;
+      uniforms.opacity.value = 0;
+      this._surfaceImpactHalo.visible = false;
+    }
+  }
+
+  resetSurfaceImpact() {
+    this._surfaceImpactActive = false;
+    this._surfaceImpactCarry = 0;
+    this._surfaceImpactCursor = 0;
+    this._surfaceImpactActiveCount = 0;
+    this._surfaceImpactEmitted = 0;
+    this._surfaceImpactStrength = 0;
+    this._surfaceImpactLife.fill(0);
+    this._surfaceImpactGeometry.setDrawRange(0, 0);
+    this._surfaceImpactPoints.visible = false;
+    this._surfaceImpactHaloOpacity = 0;
+    this._surfaceImpactHaloMaterial.uniforms.time.value = 0;
+    this._surfaceImpactHaloMaterial.uniforms.opacity.value = 0;
+    this._surfaceImpactHaloMaterial.uniforms.strength.value = 0;
+    this._surfaceImpactHalo.visible = false;
+  }
+
+  surfaceImpactInfo() {
+    let activeCount = 0;
+    let downstreamSum = 0;
+    let reflectedSum = 0;
+    let outwardSum = 0;
+    let minOutward = 1;
+    let negativeSide = 0;
+    let positiveSide = 0;
+    for (let slot = 0; slot < SURFACE_IMPACT_CAPACITY; slot++) {
+      if (this._surfaceImpactLife[slot] <= 0) continue;
+      const p3 = slot * 3;
+      const vx = this._surfaceImpactVelocities[p3];
+      const vy = this._surfaceImpactVelocities[p3 + 1];
+      const vz = this._surfaceImpactVelocities[p3 + 2];
+      const speed = Math.hypot(vx, vy, vz);
+      if (speed <= 0.0001) continue;
+      const invSpeed = 1 / speed;
+      const downstream = (
+        vx * this._surfaceImpactDownstream.x
+        + vy * this._surfaceImpactDownstream.y
+        + vz * this._surfaceImpactDownstream.z
+      ) * invSpeed;
+      const reflected = (
+        vx * this._surfaceImpactReflected.x
+        + vy * this._surfaceImpactReflected.y
+        + vz * this._surfaceImpactReflected.z
+      ) * invSpeed;
+      const outward = (
+        vx * this._surfaceImpactNormal.x
+        + vy * this._surfaceImpactNormal.y
+        + vz * this._surfaceImpactNormal.z
+      ) * invSpeed;
+      const side = (
+        vx * this._surfaceImpactSide.x
+        + vy * this._surfaceImpactSide.y
+        + vz * this._surfaceImpactSide.z
+      ) * invSpeed;
+      downstreamSum += downstream;
+      reflectedSum += reflected;
+      outwardSum += outward;
+      minOutward = Math.min(minOutward, outward);
+      if (side < -0.001) negativeSide++;
+      else if (side > 0.001) positiveSide++;
+      activeCount++;
+    }
+    const divisor = Math.max(1, activeCount);
+    return {
+      active: this._surfaceImpactActive,
+      strength: this._surfaceImpactStrength,
+      origin: this._surfaceImpactOrigin.toArray(),
+      normal: this._surfaceImpactNormal.toArray(),
+      incoming: this._surfaceImpactIncoming.toArray(),
+      reflected: this._surfaceImpactReflected.toArray(),
+      downstream: this._surfaceImpactDownstream.toArray(),
+      activeCount,
+      capacity: SURFACE_IMPACT_CAPACITY,
+      emitted: this._surfaceImpactEmitted,
+      meanDownstreamAlignment: activeCount > 0 ? downstreamSum / divisor : 0,
+      meanReflectedAlignment: activeCount > 0 ? reflectedSum / divisor : 0,
+      meanOutwardAlignment: activeCount > 0 ? outwardSum / divisor : 0,
+      minOutwardAlignment: activeCount > 0 ? minOutward : 0,
+      sideSigns: {
+        negative: negativeSide,
+        positive: positiveSide,
+      },
+      haloVisible: this._surfaceImpactHalo.visible
+        && this._surfaceImpactHaloOpacity >= 0.008,
+      haloScale: this._surfaceImpactHalo.scale.toArray(),
+      haloAspectRatio: this._surfaceImpactHalo.scale.y > 0
+        ? this._surfaceImpactHalo.scale.x / this._surfaceImpactHalo.scale.y
+        : 1,
+    };
   }
 
   blast(mesh, points, multiplier = 1, feedback = {}) {
@@ -259,6 +838,9 @@ export class Effects {
   }
 
   update(delta) {
+    this._updateSurfaceImpactParticles(delta);
+    this._updateSurfaceImpactHalo(delta);
+
     // Blasts
     for (let i = this.blasts.length - 1; i >= 0; i--) {
       const b = this.blasts[i];

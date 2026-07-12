@@ -767,6 +767,31 @@ export class UI {
     this._titlePromptEl.setAttribute('aria-live', 'polite');
   }
 
+  actionOcclusion(gap = 0) {
+    const rect = this._hudFrameEl?.getBoundingClientRect();
+    // getBoundingClientRect() includes the HUD's entrance transform. Its
+    // translated position starts lower and moves upward, so an aim clamped
+    // during the animation could otherwise become occluded a frame later.
+    // offsetTop is the transform-free resting edge; keep whichever edge is
+    // more conservative while still reporting the live visual rectangle.
+    const restingTop = this._hudFrameEl?.offsetTop;
+    const hudTop = Math.min(
+      rect?.top ?? window.innerHeight,
+      Number.isFinite(restingTop) ? restingTop : window.innerHeight,
+    );
+    return {
+      hud: rect ? {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      } : null,
+      safeBottom: Math.max(0, Math.min(window.innerHeight, hudTop - Math.max(0, gap))),
+    };
+  }
+
   hideTitle() {
     if (!this._titleVisible) return;
     this._titleVisible = false;

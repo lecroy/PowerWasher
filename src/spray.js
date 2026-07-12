@@ -36,6 +36,7 @@ export class Spray {
     this.cooldown = 0;
     this._planeHit = new THREE.Vector3();
     this.cursorPos = new THREE.Vector3(); // exposed for waterJet
+    this.hasSurfaceHit = false;
 
     // Tiered hit-lens dimensions, defaulted to tier-0. Updated via setTier().
     this._hitHalfL = DEFAULT_HIT_HALF_L;
@@ -96,6 +97,7 @@ export class Spray {
     this.raycaster.setFromCamera(this.ndc, this.camera);
 
     const hitPlane = this.raycaster.ray.intersectPlane(SURFACE_PLANE, this._planeHit);
+    this.hasSurfaceHit = !!hitPlane;
     if (hitPlane) {
       const surfacePos = this._planeHit.clone().addScaledVector(SURFACE_NORMAL, 0.06);
       this.cursor.position.copy(surfacePos);

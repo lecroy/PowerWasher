@@ -1,7 +1,7 @@
 // Endless level generation. One immutable descriptor owns the layout, surface
 // roles, debris tuning, completion targets, and navigation limits for a wave.
 // Levels 1–4 are authored onboarding jobs; 5–6 bridge into compound regions;
-// level 7 onward is a seeded connected room-and-corridor maze.
+// level 7 onward is a seeded, wide, winding walkway that grows beyond one view.
 
 export const FIELD_HALF_W = 40;
 export const FIELD_HALF_H = 30;
@@ -9,7 +9,7 @@ export const REGION_WORLD_W = 160;
 export const REGION_WORLD_H = 120;
 export const REGION_MASK_W = 1024;
 export const REGION_MASK_H = 768;
-export const LEVEL_GENERATOR_VERSION = 1;
+export const LEVEL_GENERATOR_VERSION = 2;
 
 const REGION_MIN_X = -REGION_WORLD_W / 2;
 const REGION_MIN_Y = -REGION_WORLD_H / 2;
@@ -19,6 +19,8 @@ const VIEW_HALF_W = 8.2;
 const VIEW_HALF_H = 5.1;
 const DEFAULT_VIEW_CENTER_Y = 2.4;
 const DEFAULT_CAMPAIGN_SEED = 0x50a5e21d;
+const woodPanelUrl = () => import('../assets/textures/old-barn/weathered_brown_planks_diff_4k.jpg?url')
+  .then((m) => m.default);
 
 const DIRTY_MATERIALS = {
   concrete: {
@@ -37,6 +39,17 @@ const DIRTY_MATERIALS = {
     tintBase: [0.62, 0.56, 0.48],
     tintLine: [0.78, 0.72, 0.62],
   },
+  mildew: {
+    key: 'green-mildew-grime',
+    // Reuse the plank grain so mildew reads as a coating on the boards and the
+    // pattern stays registered across the clean edge. The lifted sage palette
+    // is deliberately separated from the warmer revealed wood.
+    url: woodPanelUrl,
+    tileScale: 8,
+    lift: 0.68,
+    tintBase: [0.64, 0.92, 0.50],
+    tintLine: [0.78, 1.00, 0.64],
+  },
 };
 
 const CLEAN_MATERIALS = {
@@ -50,7 +63,7 @@ const CLEAN_MATERIALS = {
   },
   wood: {
     key: 'wood-siding',
-    url: () => import('../assets/textures/old-barn/weathered_brown_planks_diff_4k.jpg?url').then((m) => m.default),
+    url: woodPanelUrl,
     tileScale: 8,
     lift: 0.84,
     tintBase: [0.92, 0.78, 0.62],
@@ -100,7 +113,10 @@ function range(rng, min, max) {
 }
 
 function makeTheme(dirtyName, cleanName) {
-  const dirty = DIRTY_MATERIALS[dirtyName];
+  // Brown/grey grime collapses into the weathered wood's value range. Always
+  // pair wood with the high-contrast mildew treatment regardless of which
+  // generic grime roll the seeded level originally selected.
+  const dirty = DIRTY_MATERIALS[cleanName === 'wood' ? 'mildew' : dirtyName];
   const clean = CLEAN_MATERIALS[cleanName];
   return {
     themeId: `${dirty.key}--${clean.key}`,
@@ -133,7 +149,9 @@ function primitiveContains(part, x, y) {
   return Math.abs(lx) <= part.halfW && Math.abs(ly) <= part.halfH;
 }
 
-function mazeContains(maze, x, y) {
+// Generator v1 compatibility. Existing careers finish their active grid job
+// unchanged, then migrate to v2's winding walkway on the next level.
+function legacyMazeContains(maze, x, y) {
   const dx = x - maze.cx;
   const dy = y - maze.cy;
   const lx = dx * maze.cos + dy * maze.sin;
@@ -141,9 +159,9 @@ function mazeContains(maze, x, y) {
   const halfCorridor = maze.corridorWidth / 2;
   const gridX = lx / maze.cellSize + (maze.cols - 1) / 2;
   const gridY = ly / maze.cellSize + (maze.rows - 1) / 2;
-
   const nearestCol = Math.round(gridX);
   const nearestRow = Math.round(gridY);
+
   if (nearestCol >= 0 && nearestCol < maze.cols && nearestRow >= 0 && nearestRow < maze.rows) {
     const nodeX = (nearestCol - (maze.cols - 1) / 2) * maze.cellSize;
     const nodeY = (nearestRow - (maze.rows - 1) / 2) * maze.cellSize;
@@ -177,8 +195,7 @@ function mazeContains(maze, x, y) {
   return false;
 }
 
-function rasterizeRegion(predicate, metadata = {}) {
-  const data = new Uint8Array(REGION_MASK_W * REGION_MASK_H);
+function finalizeRasterRegion(data, metadata = {}) {
   const cells = [];
   let minPx = REGION_MASK_W;
   let maxPx = -1;
@@ -187,12 +204,9 @@ function rasterizeRegion(predicate, metadata = {}) {
   let signature = 0x811c9dc5;
 
   for (let py = 0; py < REGION_MASK_H; py++) {
-    const y = REGION_MIN_Y + (py + 0.5) * REGION_CELL_H;
     for (let px = 0; px < REGION_MASK_W; px++) {
-      const x = REGION_MIN_X + (px + 0.5) * REGION_CELL_W;
-      if (!predicate(x, y)) continue;
       const index = py * REGION_MASK_W + px;
-      data[index] = 255;
+      if (data[index] === 0) continue;
       cells.push(index);
       minPx = Math.min(minPx, px);
       maxPx = Math.max(maxPx, px);
@@ -225,6 +239,55 @@ function rasterizeRegion(predicate, metadata = {}) {
     signature: (signature >>> 0).toString(16).padStart(8, '0'),
     ...metadata,
   };
+}
+
+function rasterizeRegion(predicate, metadata = {}) {
+  const data = new Uint8Array(REGION_MASK_W * REGION_MASK_H);
+  for (let py = 0; py < REGION_MASK_H; py++) {
+    const y = REGION_MIN_Y + (py + 0.5) * REGION_CELL_H;
+    for (let px = 0; px < REGION_MASK_W; px++) {
+      const x = REGION_MIN_X + (px + 0.5) * REGION_CELL_W;
+      if (predicate(x, y)) data[py * REGION_MASK_W + px] = 255;
+    }
+  }
+  return finalizeRasterRegion(data, metadata);
+}
+
+function pointSegmentDistanceSq(x, y, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSq = dx * dx + dy * dy;
+  const t = lengthSq > 0
+    ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / lengthSq))
+    : 0;
+  const closestX = a.x + dx * t;
+  const closestY = a.y + dy * t;
+  return (x - closestX) ** 2 + (y - closestY) ** 2;
+}
+
+// Rasterize only the local capsule around each short polyline segment. This
+// keeps curved, wide paths inexpensive even on the 1024×768 canonical mask.
+function rasterizePolyline(points, halfWidth, metadata = {}) {
+  const data = new Uint8Array(REGION_MASK_W * REGION_MASK_H);
+  const radiusSq = halfWidth * halfWidth;
+  for (let segment = 1; segment < points.length; segment++) {
+    const a = points[segment - 1];
+    const b = points[segment];
+    const minPx = Math.max(0, Math.floor((Math.min(a.x, b.x) - halfWidth - REGION_MIN_X) / REGION_CELL_W));
+    const maxPx = Math.min(REGION_MASK_W - 1, Math.floor((Math.max(a.x, b.x) + halfWidth - REGION_MIN_X) / REGION_CELL_W));
+    const minPy = Math.max(0, Math.floor((Math.min(a.y, b.y) - halfWidth - REGION_MIN_Y) / REGION_CELL_H));
+    const maxPy = Math.min(REGION_MASK_H - 1, Math.floor((Math.max(a.y, b.y) + halfWidth - REGION_MIN_Y) / REGION_CELL_H));
+    for (let py = minPy; py <= maxPy; py++) {
+      const y = REGION_MIN_Y + (py + 0.5) * REGION_CELL_H;
+      for (let px = minPx; px <= maxPx; px++) {
+        const index = py * REGION_MASK_W + px;
+        if (data[index] > 0) continue;
+        const x = REGION_MIN_X + (px + 0.5) * REGION_CELL_W;
+        if (pointSegmentDistanceSq(x, y, a, b) <= radiusSq) data[index] = 255;
+      }
+    }
+  }
+  return finalizeRasterRegion(data, metadata);
 }
 
 export function regionContains(region, x, y) {
@@ -287,7 +350,7 @@ function debrisTuning(levelNumber, playableArea, seed, explicitCount = null) {
   };
 }
 
-function difficultyFor(levelNumber, region, complexity, isMaze) {
+function difficultyFor(levelNumber, region, complexity, usesSectorCoverage) {
   const lateStage = Math.max(0, levelNumber - 6);
   return {
     playableArea: region.playableArea,
@@ -297,13 +360,14 @@ function difficultyFor(levelNumber, region, complexity, isMaze) {
         : levelNumber <= 4 ? 0.95
           : levelNumber <= 6 ? 0.96
             : Math.min(0.985, 0.97 + lateStage * 0.0005),
-    sectorTarget: isMaze ? Math.min(0.9, 0.8 + lateStage * 0.004) : 0,
+    sectorTarget: usesSectorCoverage ? Math.min(0.9, 0.8 + lateStage * 0.004) : 0,
     grimeResistance: levelNumber <= 4
       ? 1
       : Math.min(3, 1 + Math.log2(1 + levelNumber - 4) * 0.18),
-    recommendedPressureRank: levelNumber < 4 ? 0
-      : levelNumber < 8 ? 1
-        : levelNumber < 14 ? 2
+    // A tier unlocked by clearing a job is first usable on the following job.
+    recommendedPressureRank: levelNumber < 7 ? 0
+      : levelNumber < 13 ? 1
+        : levelNumber < 23 ? 2
           : 3,
   };
 }
@@ -311,6 +375,7 @@ function difficultyFor(levelNumber, region, complexity, isMaze) {
 function buildLevel({
   levelNumber,
   campaignSeed,
+  generatorVersion = LEVEL_GENERATOR_VERSION,
   name,
   zoneName,
   archetype,
@@ -318,7 +383,7 @@ function buildLevel({
   region,
   complexity,
   explicitPieces = null,
-  isMaze = false,
+  usesSectorCoverage = false,
   keepAuthoredCenter = false,
   seed,
   topology = null,
@@ -330,7 +395,7 @@ function buildLevel({
     deriveSeed(campaignSeed, levelNumber, 0xd3b215),
     explicitPieces,
   );
-  const difficulty = difficultyFor(levelNumber, region, complexity, isMaze);
+  const difficulty = difficultyFor(levelNumber, region, complexity, usesSectorCoverage);
   const shape = {
     name: zoneName,
     archetype,
@@ -345,8 +410,8 @@ function buildLevel({
   };
 
   return Object.freeze({
-    id: `g${LEVEL_GENERATOR_VERSION}-${levelNumber}-${seed.toString(16).padStart(8, '0')}`,
-    generatorVersion: LEVEL_GENERATOR_VERSION,
+    id: `g${generatorVersion}-${levelNumber}-${seed.toString(16).padStart(8, '0')}`,
+    generatorVersion,
     index: levelNumber,
     seed,
     campaignSeed,
@@ -362,7 +427,7 @@ function buildLevel({
   });
 }
 
-function authoredLevel(levelNumber, campaignSeed) {
+function authoredLevel(levelNumber, campaignSeed, generatorVersion = LEVEL_GENERATOR_VERSION) {
   const seed = deriveSeed(campaignSeed, levelNumber, 0xa0710);
   const cy = levelNumber === 1 ? 2 : 2.4;
   let name;
@@ -402,7 +467,7 @@ function authoredLevel(levelNumber, campaignSeed) {
     zoneName = 'Siding Panel';
     archetype = 'rectangle';
     predicate = (x, y) => Math.abs(x) <= 7.2 && Math.abs(y - 2.8) <= 3.6;
-    // Wood is the clean substrate. Concrete grime is washed off to reveal it.
+    // Wood is the clean substrate. Pale mildew is washed off to reveal it.
     theme = makeTheme('concrete', 'wood');
     pieces = 40;
     complexity = 1.5;
@@ -412,6 +477,7 @@ function authoredLevel(levelNumber, campaignSeed) {
   return buildLevel({
     levelNumber,
     campaignSeed,
+    generatorVersion,
     name,
     zoneName,
     archetype,
@@ -424,7 +490,7 @@ function authoredLevel(levelNumber, campaignSeed) {
   });
 }
 
-function transitionLevel(levelNumber, campaignSeed) {
+function transitionLevel(levelNumber, campaignSeed, generatorVersion = LEVEL_GENERATOR_VERSION) {
   const seed = deriveSeed(campaignSeed, levelNumber, 0x7a4517);
   const rng = createSeededRng(seed);
   const cy = 2.4;
@@ -454,6 +520,7 @@ function transitionLevel(levelNumber, campaignSeed) {
   return buildLevel({
     levelNumber,
     campaignSeed,
+    generatorVersion,
     name: levelNumber === 5 ? 'Courtyard Sections' : 'Workshop Channels',
     zoneName: levelNumber === 5 ? 'Linked Courtyard' : 'Service Loop',
     archetype: 'compound',
@@ -466,7 +533,7 @@ function transitionLevel(levelNumber, campaignSeed) {
   });
 }
 
-function carveMaze(levelNumber, campaignSeed) {
+function carveMazeV1(levelNumber, campaignSeed) {
   const seed = deriveSeed(campaignSeed, levelNumber, 0x6d415a45);
   const rng = createSeededRng(seed);
   const stage = levelNumber - 7;
@@ -494,7 +561,6 @@ function carveMaze(levelNumber, campaignSeed) {
       const j = Math.floor(rng() * (i + 1));
       [directionBuffer[i], directionBuffer[j]] = [directionBuffer[j], directionBuffer[i]];
     }
-
     let advanced = false;
     for (const direction of directionBuffer) {
       const nextCol = col + (direction === 0 ? 1 : direction === 1 ? -1 : 0);
@@ -516,8 +582,6 @@ function carveMaze(levelNumber, campaignSeed) {
     if (!advanced) stack.pop();
   }
 
-  // A few loops stop large late maps from becoming exhausting while retaining
-  // branches and dead ends. The spanning tree above already guarantees access.
   const loopChance = Math.min(0.16, 0.035 + stage * 0.003);
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols - 1; col++) {
@@ -551,7 +615,7 @@ function carveMaze(levelNumber, campaignSeed) {
   };
   maze.cos = Math.cos(maze.angle);
   maze.sin = Math.sin(maze.angle);
-  const predicate = (x, y) => mazeContains(maze, x, y);
+  const predicate = (x, y) => legacyMazeContains(maze, x, y);
   const nodeCount = cols * rows;
   const degrees = new Uint8Array(nodeCount);
   for (let row = 0; row < rows; row++) {
@@ -588,13 +652,14 @@ function carveMaze(levelNumber, campaignSeed) {
   return buildLevel({
     levelNumber,
     campaignSeed,
+    generatorVersion: 1,
     name: `${adjective} ${job}`,
     zoneName: `${cols}×${rows} Connected Grid`,
     archetype: 'maze',
     theme: makeTheme(dirtyName, cleanName),
     region,
     complexity,
-    isMaze: true,
+    usesSectorCoverage: true,
     seed,
     topology: {
       connected: true,
@@ -609,22 +674,142 @@ function carveMaze(levelNumber, campaignSeed) {
   });
 }
 
+function buildWindingWalkway(levelNumber, campaignSeed) {
+  const seed = deriveSeed(campaignSeed, levelNumber, 0x57414c4b);
+  const rng = createSeededRng(seed);
+  const stage = Math.max(0, levelNumber - 7);
+  // Each band is wider than the strongest loadout attainable at that point.
+  // A player therefore washes a real strip instead of erasing a thread-thin
+  // corridor (or a nearby branch) with one off-center pass.
+  const expectedSprayWidth = levelNumber < 11 ? 7.1875
+    : levelNumber < 13 ? 7.8125
+      : levelNumber < 19 ? 8.75
+        : levelNumber < 23 ? 10
+          : 10.9375;
+  const pathWidth = Math.min(12.25, Math.max(7.75, expectedSprayWidth * 1.1));
+  const halfWidth = pathWidth / 2;
+  const longSpan = Math.min(78, 30 + stage * 2.2);
+  const centerlineSpan = Math.max(4, longSpan - pathWidth);
+  const lateralAmplitude = Math.min(8, 1.5 + stage * 0.35);
+  const orientation = rng() < 0.5 ? 'horizontal' : 'vertical';
+  const centerX = range(rng, -1.2, 1.2);
+  const centerY = DEFAULT_VIEW_CENTER_Y + range(rng, -0.7, 0.7);
+  const harmonicCycles = Math.min(3.25, 1.15 + stage * 0.055);
+  const phaseA = range(rng, -Math.PI, Math.PI);
+  const phaseB = range(rng, -Math.PI, Math.PI);
+  const steps = Math.max(48, Math.ceil(centerlineSpan / 0.45));
+  const lateralValues = [];
+  let maxLateral = 0;
+  for (let step = 0; step <= steps; step++) {
+    const t = step / steps;
+    const lateral = Math.sin(Math.PI * 2 * harmonicCycles * t + phaseA)
+      + 0.32 * Math.sin(Math.PI * 2 * (harmonicCycles + 0.85) * t + phaseB);
+    lateralValues.push(lateral);
+    maxLateral = Math.max(maxLateral, Math.abs(lateral));
+  }
+  const lateralScale = lateralAmplitude / Math.max(0.001, maxLateral);
+  const points = lateralValues.map((lateral, step) => {
+    const t = step / steps;
+    const major = (t - 0.5) * centerlineSpan;
+    const minor = lateral * lateralScale;
+    return orientation === 'horizontal'
+      ? { x: centerX + major, y: centerY + minor }
+      : { x: centerX + minor, y: centerY + major };
+  });
+
+  let pathLength = 0;
+  for (let i = 1; i < points.length; i++) {
+    pathLength += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+  }
+  const checkpoints = [];
+  for (let checkpoint = 0; checkpoint < 9; checkpoint++) {
+    const index = Math.round(checkpoint / 8 * (points.length - 1));
+    const previous = points[Math.max(0, index - 1)];
+    const current = points[index];
+    const next = points[Math.min(points.length - 1, index + 1)];
+    const tangentX = next.x - previous.x;
+    const tangentY = next.y - previous.y;
+    const tangentLength = Math.max(0.0001, Math.hypot(tangentX, tangentY));
+    checkpoints.push({
+      x: current.x,
+      y: current.y,
+      normalX: -tangentY / tangentLength,
+      normalY: tangentX / tangentLength,
+    });
+  }
+  const region = rasterizePolyline(points, halfWidth, {
+    archetype: 'walkway',
+    pathWidth,
+    longSpan,
+    lateralAmplitude,
+    orientation,
+    pathLength,
+  });
+  const adjectives = ['Winding', 'Meandering', 'Curving', 'Ribbon', 'Looping', 'S-Bend'];
+  const jobs = ['Garden Walk', 'Riverside Path', 'Courtyard Walkway', 'Park Sidewalk', 'Service Walk', 'Promenade'];
+  const adjective = adjectives[Math.floor(rng() * adjectives.length)];
+  const job = jobs[Math.floor(rng() * jobs.length)];
+  const cleanName = rng() < 0.32 ? 'wood' : 'polystyrene';
+  const dirtyName = rng() < 0.42 ? 'ground' : 'concrete';
+  const complexity = 3.2
+    + harmonicCycles * 0.5
+    + Math.log2(1 + pathLength / 20) * 0.55
+    + Math.min(1.2, stage * 0.025);
+  const bounds = region.bounds;
+  const horizontalSpan = bounds.maxX - bounds.minX;
+  const verticalSpan = bounds.maxY - bounds.minY;
+
+  return buildLevel({
+    levelNumber,
+    campaignSeed,
+    name: `${adjective} ${job}`,
+    zoneName: `${pathWidth.toFixed(1)}m Curved Walkway`,
+    archetype: 'walkway',
+    theme: makeTheme(dirtyName, cleanName),
+    region,
+    complexity,
+    usesSectorCoverage: true,
+    seed,
+    topology: {
+      connected: true,
+      kind: 'monotonic-walkway',
+      orientation,
+      pathWidth,
+      expectedSprayWidth,
+      widthToSprayRatio: pathWidth / expectedSprayWidth,
+      pathLength,
+      longSpan,
+      lateralAmplitude,
+      harmonicCycles,
+      nonAdjacentBranches: 0,
+      checkpoints,
+      horizontalSpan,
+      verticalSpan,
+    },
+  });
+}
+
 const levelCache = new Map();
 
 export function generateLevel(levelNumber, campaignSeed = DEFAULT_CAMPAIGN_SEED, generatorVersion = LEVEL_GENERATOR_VERSION) {
   const wave = Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(Number(levelNumber) || 1)));
   const seed = Number.isFinite(campaignSeed) ? campaignSeed >>> 0 : DEFAULT_CAMPAIGN_SEED;
-  if (generatorVersion !== LEVEL_GENERATOR_VERSION) {
+  const version = generatorVersion === 1 || generatorVersion === LEVEL_GENERATOR_VERSION
+    ? generatorVersion
+    : LEVEL_GENERATOR_VERSION;
+  if (version !== generatorVersion) {
     console.warn(`Unknown level generator v${generatorVersion}; using v${LEVEL_GENERATOR_VERSION}`);
   }
-  const cacheKey = `${LEVEL_GENERATOR_VERSION}:${seed}:${wave}`;
+  const cacheKey = `${version}:${seed}:${wave}`;
   if (levelCache.has(cacheKey)) return levelCache.get(cacheKey);
 
   const level = wave <= 4
-    ? authoredLevel(wave, seed)
+    ? authoredLevel(wave, seed, version)
     : wave <= 6
-      ? transitionLevel(wave, seed)
-      : carveMaze(wave, seed);
+      ? transitionLevel(wave, seed, version)
+      : version === 1
+        ? carveMazeV1(wave, seed)
+        : buildWindingWalkway(wave, seed);
   levelCache.set(cacheKey, level);
   while (levelCache.size > 4) levelCache.delete(levelCache.keys().next().value);
   return level;

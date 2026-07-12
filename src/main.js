@@ -20,7 +20,7 @@ import {
   pressureProgressState,
   tierForRank,
 } from './progression.js';
-import { levelForWave, nextLevelForWave } from './levels.js';
+import { LEVEL_GENERATOR_VERSION, levelForWave, nextLevelForWave } from './levels.js';
 import { loadProgress, saveProgress, computeParForWave, computeStars, advanceStreak } from './streak.js';
 
 const PLAYER_STORAGE_KEYS = [
@@ -70,6 +70,8 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.2;
+let devRenderFrameInfo = null;
+if (import.meta.env.DEV) renderer.info.autoReset = false;
 document.body.appendChild(renderer.domElement);
 
 // ── Scene ─────────────────────────────────────────────────────────────────────
@@ -115,11 +117,17 @@ if (import.meta.env.DEV) {
     const textures = new Set();
     let meshes = 0;
     let instancedMeshes = 0;
+    let points = 0;
+    let lines = 0;
+    let renderables = 0;
     let triangles = 0;
     scene.traverse((object) => {
       if (object.geometry) geometries.add(object.geometry);
-      if (!object.isMesh) return;
-      meshes++;
+      if (!object.isMesh && !object.isPoints && !object.isLine) return;
+      renderables++;
+      if (object.isMesh) meshes++;
+      if (object.isPoints) points++;
+      if (object.isLine) lines++;
       if (object.isInstancedMesh) instancedMeshes++;
       const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
       objectMaterials.filter(Boolean).forEach((material) => {
@@ -132,7 +140,7 @@ if (import.meta.env.DEV) {
         });
       });
       const geometry = object.geometry;
-      if (!geometry) return;
+      if (!geometry || !object.isMesh) return;
       const baseTriangles = geometry.index
         ? geometry.index.count / 3
         : (geometry.attributes.position?.count || 0) / 3;
@@ -153,6 +161,9 @@ if (import.meta.env.DEV) {
       scene: {
         meshes,
         instancedMeshes,
+        points,
+        lines,
+        renderables,
         geometries: geometries.size,
         materials: materials.size,
         triangles: Math.round(triangles),
@@ -164,6 +175,8 @@ if (import.meta.env.DEV) {
       maxTextureSize: renderer.capabilities.maxTextureSize,
       maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
       composerPasses: composer.passes.length,
+      lastFrame: devRenderFrameInfo ? { ...devRenderFrameInfo } : null,
+      programs: renderer.info.programs?.length || 0,
     };
   };
 }
@@ -278,15 +291,17 @@ function startWave() {
   );
   ui.startWave(waveNumber, count, {
     levelName: currentLevel.name,
-    zoneLabel: currentLevel.archetype === 'maze'
-      ? `${currentLevel.shape.name.toUpperCase()} · MAZE`
+    zoneLabel: currentLevel.archetype === 'walkway'
+      ? `${currentLevel.shape.name.toUpperCase()} · WALKWAY`
+      : currentLevel.archetype === 'maze'
+        ? `${currentLevel.shape.name.toUpperCase()} · LEGACY GRID`
       : `${currentLevel.shape.name.toUpperCase()} BOUNDARY`,
   });
   syncPressureProgress();
   surface.preloadTheme(nextLevelForWave(
     waveNumber,
     progress.campaignSeed,
-    progress.generatorVersion,
+    Math.max(progress.generatorVersion, LEVEL_GENERATOR_VERSION),
   ));
 }
 startWave();
@@ -319,6 +334,9 @@ if (import.meta.env.DEV) {
     stream: {
       tierId: currentTier.id,
       tierName: currentTier.name,
+      active: spray.active,
+      hasSurfaceHit: spray.hasSurfaceHit,
+      aim: sprayAimInfo(),
       pressure: currentImpactPressure(),
       surgeActive: ui.powerActive,
       incomingDirection: impactDirection.toArray(),
@@ -374,6 +392,7 @@ if (import.meta.env.DEV) {
         (mesh) => mesh.userData.resistReaction?.active
       ).length,
       activeDroplets: effects._droplets.length,
+      surfaceImpact: effects.surfaceImpactInfo(),
       blasts: effects.blasts.map((blast) => ({
         id: blast.mesh.uuid,
         pressure: blast.pressure,
@@ -390,10 +409,29 @@ if (import.meta.env.DEV) {
     },
   });
   window.__POWERWASHER_TEST_INPUT__ = {
-    aimAt(x, y) { spray.setMouse(x, y); },
+    aimAt(x, y) { return setSprayAim(x, y); },
     setSpraying(active) { spray.setActive(active); },
     hideTitle() { ui.hideTitle(); },
     completeLevel(fraction = 1) { surface.debugFillCleanMask(fraction); },
+    setPan(x, y) {
+      panVel.set(0, 0);
+      panOffset.set(
+        THREE.MathUtils.clamp(x, currentPanLimits.minX, currentPanLimits.maxX),
+        THREE.MathUtils.clamp(y, currentPanLimits.minY, currentPanLimits.maxY),
+      );
+      surface.setPan(panOffset.x, panOffset.y);
+      dirt.setOffset(panOffset.x, panOffset.y);
+      return panOffset.toArray();
+    },
+    projectSurfacePoint(x, y, panX = panOffset.x, panY = panOffset.y) {
+      return projectSurfacePoint(x, y, panX, panY);
+    },
+    buildupAt(x, y) {
+      return surface.debugBuildupAt(x, y);
+    },
+    layout() {
+      return { screen: actionScreenRect(), viewport: measureSurfaceViewport() };
+    },
   };
   window.__POWERWASHER_LEVEL_INFO__ = () => ({
     ready: gameReady,
@@ -453,7 +491,12 @@ async function advanceToNextWave() {
   const bankedResult = progress.pendingResult;
   const pressureEvent = bankedResult?.pressureEvent || pendingPressureEvent;
   waveNumber = bankedResult?.nextLevel || (waveNumber + 1);
-  progress = { ...progress, levelIndex: waveNumber, pendingResult: null };
+  progress = {
+    ...progress,
+    generatorVersion: LEVEL_GENERATOR_VERSION,
+    levelIndex: waveNumber,
+    pendingResult: null,
+  };
   saveProgress(progress);
   currentLevel = levelForWave(
     waveNumber,
@@ -474,6 +517,7 @@ async function advanceToNextWave() {
   dirt.setOffset(panOffset.x, panOffset.y);
   dirt.resetChunks();
   surface.resetMask();
+  effects.resetSurfaceImpact();
   timescale = 1.0;
   slowMoTimer = 0;
   caTimer = 0;
@@ -513,6 +557,11 @@ let prevMX = window.innerWidth / 2;
 let prevMY = window.innerHeight / 2;
 const PAN_SPEED = 0.008;
 const PAN_DECAY = 0.82;
+const ACTION_SCREEN_MARGIN_PX = 8;
+// The max spray's short-axis support projects to roughly 30px. Keeping its
+// center 32px above the live HUD prevents the wash action from disappearing
+// beneath any desktop, portrait, landscape, or safe-area breakpoint.
+const ACTION_HUD_GAP_PX = 32;
 const navigationRaycaster = new THREE.Raycaster();
 const navigationPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
   surface.normal,
@@ -520,24 +569,51 @@ const navigationPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
 );
 const navigationHit = new THREE.Vector3();
 
+function actionScreenRect() {
+  const occlusion = ui.actionOcclusion(ACTION_HUD_GAP_PX);
+  const left = ACTION_SCREEN_MARGIN_PX;
+  const top = ACTION_SCREEN_MARGIN_PX;
+  const right = Math.max(left + 1, window.innerWidth - ACTION_SCREEN_MARGIN_PX);
+  const bottom = Math.max(
+    top + 1,
+    Math.min(window.innerHeight - ACTION_SCREEN_MARGIN_PX, occlusion.safeBottom),
+  );
+  return { left, top, right, bottom, hud: occlusion.hud };
+}
+
+function screenToNdc(x, y) {
+  return {
+    x: x / window.innerWidth * 2 - 1,
+    y: 1 - y / window.innerHeight * 2,
+  };
+}
+
 function measureSurfaceViewport() {
   camera.updateMatrixWorld();
   surfaceMesh.updateMatrixWorld();
+  const screen = actionScreenRect();
   const points = [];
-  for (const [x, y] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
-    navigationRaycaster.setFromCamera({ x, y }, camera);
+  const corners = [
+    { screenX: screen.left, screenY: screen.bottom, horizontal: 'left', vertical: 'bottom' },
+    { screenX: screen.left, screenY: screen.top, horizontal: 'left', vertical: 'top' },
+    { screenX: screen.right, screenY: screen.bottom, horizontal: 'right', vertical: 'bottom' },
+    { screenX: screen.right, screenY: screen.top, horizontal: 'right', vertical: 'top' },
+  ];
+  for (const corner of corners) {
+    const ndc = screenToNdc(corner.screenX, corner.screenY);
+    navigationRaycaster.setFromCamera(ndc, camera);
     const hit = navigationRaycaster.ray.intersectPlane(navigationPlane, navigationHit);
     if (!hit) continue;
-    points.push({ ndcX: x, ndcY: y, local: surfaceMesh.worldToLocal(hit.clone()) });
+    points.push({ ...corner, ...ndc, local: surfaceMesh.worldToLocal(hit.clone()) });
   }
   if (points.length !== 4) return null;
   // The perspective footprint is a trapezoid. Use the rectangle inscribed in
   // all four edges, not its optimistic AABB; portrait screens are much narrower
   // at the near/bottom edge than at the far/top edge.
-  const left = points.filter((point) => point.ndcX < 0).map((point) => point.local.x);
-  const right = points.filter((point) => point.ndcX > 0).map((point) => point.local.x);
-  const bottom = points.filter((point) => point.ndcY < 0).map((point) => point.local.y);
-  const top = points.filter((point) => point.ndcY > 0).map((point) => point.local.y);
+  const left = points.filter((point) => point.horizontal === 'left').map((point) => point.local.x);
+  const right = points.filter((point) => point.horizontal === 'right').map((point) => point.local.x);
+  const bottom = points.filter((point) => point.vertical === 'bottom').map((point) => point.local.y);
+  const top = points.filter((point) => point.vertical === 'top').map((point) => point.local.y);
   const viewport = {
     minX: Math.max(...left),
     maxX: Math.min(...right),
@@ -588,28 +664,40 @@ function configurePanForCurrentLevel(resetToCenter = false) {
   }
 }
 
+function projectSurfacePoint(logicalX, logicalY, panX = panOffset.x, panY = panOffset.y) {
+  camera.updateMatrixWorld();
+  surfaceMesh.updateMatrixWorld();
+  const world = surfaceMesh.localToWorld(new THREE.Vector3(
+    logicalX - panX,
+    logicalY - panY,
+    0,
+  ));
+  const ndc = world.project(camera);
+  const screen = actionScreenRect();
+  const screenX = (ndc.x + 1) * 0.5 * window.innerWidth;
+  const screenY = (1 - ndc.y) * 0.5 * window.innerHeight;
+  return {
+    x: ndc.x,
+    y: ndc.y,
+    screenX,
+    screenY,
+    visible: Math.abs(ndc.x) <= 1.001 && Math.abs(ndc.y) <= 1.001,
+    actionSafe: screenX >= screen.left - 1
+      && screenX <= screen.right + 1
+      && screenY >= screen.top - 1
+      && screenY <= screen.bottom + 1,
+  };
+}
+
 function navigationReachability() {
   const viewport = measureSurfaceViewport();
   if (!viewport) return null;
+  const screen = actionScreenRect();
   const bounds = currentLevel.region.bounds;
   const centerX = (bounds.minX + bounds.maxX) / 2;
   const centerY = (bounds.minY + bounds.maxY) / 2;
   const viewCenterX = (viewport.minX + viewport.maxX) / 2;
   const viewCenterY = (viewport.minY + viewport.maxY) / 2;
-
-  function project(logicalX, logicalY, panX, panY) {
-    const world = surfaceMesh.localToWorld(new THREE.Vector3(
-      logicalX - panX,
-      logicalY - panY,
-      0,
-    ));
-    const ndc = world.project(camera);
-    return {
-      x: ndc.x,
-      y: ndc.y,
-      visible: Math.abs(ndc.x) <= 1.001 && Math.abs(ndc.y) <= 1.001,
-    };
-  }
 
   const centerPanX = THREE.MathUtils.clamp(
     centerX - viewCenterX,
@@ -622,11 +710,38 @@ function navigationReachability() {
     currentPanLimits.maxY,
   );
   return {
+    screen,
     viewport,
-    left: project(bounds.minX, centerY, currentPanLimits.minX, centerPanY),
-    right: project(bounds.maxX, centerY, currentPanLimits.maxX, centerPanY),
-    bottom: project(centerX, bounds.minY, centerPanX, currentPanLimits.minY),
-    top: project(centerX, bounds.maxY, centerPanX, currentPanLimits.maxY),
+    travel: {
+      x: currentPanLimits.maxX - currentPanLimits.minX,
+      y: currentPanLimits.maxY - currentPanLimits.minY,
+    },
+    left: projectSurfacePoint(bounds.minX, centerY, currentPanLimits.minX, centerPanY),
+    right: projectSurfacePoint(bounds.maxX, centerY, currentPanLimits.maxX, centerPanY),
+    bottom: projectSurfacePoint(centerX, bounds.minY, centerPanX, currentPanLimits.minY),
+    top: projectSurfacePoint(centerX, bounds.maxY, centerPanX, currentPanLimits.maxY),
+  };
+}
+
+function setSprayAim(clientX, clientY) {
+  const screen = actionScreenRect();
+  const x = THREE.MathUtils.clamp(clientX, screen.left, screen.right);
+  const y = THREE.MathUtils.clamp(clientY, screen.top, screen.bottom);
+  spray.setMouse(x, y);
+  return { x, y };
+}
+
+function sprayAimInfo() {
+  const screen = actionScreenRect();
+  const screenX = (spray.ndc.x + 1) * 0.5 * window.innerWidth;
+  const screenY = (1 - spray.ndc.y) * 0.5 * window.innerHeight;
+  return {
+    screenX,
+    screenY,
+    actionSafe: screenX >= screen.left - 1
+      && screenX <= screen.right + 1
+      && screenY >= screen.top - 1
+      && screenY <= screen.bottom + 1,
   };
 }
 
@@ -641,6 +756,9 @@ window.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   if (!gameReady) return;
   if (respawnPending) return;
+  prevMX = e.clientX;
+  prevMY = e.clientY;
+  setSprayAim(e.clientX, e.clientY);
   if (!audioReady) { initAudio(); audioReady = true; }
   ui.hideTitle();
   spray.setActive(true);
@@ -659,12 +777,14 @@ window.addEventListener('pointermove', (e) => {
   if (respawnPending) return;
   panVel.x +=  dx * PAN_SPEED;
   panVel.y += -dy * PAN_SPEED;
-  spray.setMouse(e.clientX, e.clientY);
+  setSprayAim(e.clientX, e.clientY);
 });
 
 window.addEventListener('resize', () => {
   const w = window.innerWidth, h = window.innerHeight;
   const pr = renderer.getPixelRatio();
+  const aimX = (spray.ndc.x + 1) * 0.5 * w;
+  const aimY = (1 - spray.ndc.y) * 0.5 * h;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
@@ -673,6 +793,9 @@ window.addEventListener('resize', () => {
   configurePanForCurrentLevel(false);
   surface.setPan(panOffset.x, panOffset.y);
   dirt.setOffset(panOffset.x, panOffset.y);
+  const clampedAim = setSprayAim(aimX, aimY);
+  prevMX = clampedAim.x;
+  prevMY = clampedAim.y;
 });
 
 // ── Game loop ─────────────────────────────────────────────────────────────────
@@ -734,6 +857,7 @@ function animate() {
   const prevMultiplier = ui.multiplier;
   const incomingDirection = jet.getFlowDirection(spray.cursorPos, impactDirection);
   const impactPressure = currentImpactPressure();
+  const hasSurfaceImpact = spray.active && spray.hasSurfaceHit && !respawnPending;
   const armorDamage = composeTierShape(currentTier, currentShape).armorDamage;
   let frameShakeSq = 0;
 
@@ -802,8 +926,8 @@ function animate() {
   // more so the bonus-debris counter never flashes clear early.
   if (hits.length > 0 && !respawnPending) ui.syncTargets(dirt.objects.length);
 
-  // Maze jobs require both global coverage and meaningful coverage in every
-  // occupied 3×3 sector, so a strong nozzle cannot skip entire dead ends.
+  // Generated jobs require both global coverage and meaningful coverage in
+  // every occupied 3×3 sector, so a strong nozzle cannot skip whole bends.
   const cleanStatus = respawnPending
     ? { global: 1, minSector: 1 }
     : surface.cleanStatus();
@@ -883,16 +1007,43 @@ function animate() {
     shakeAmt = 0;
   }
 
-  // Stamp clean trail onto surface whenever spray cursor is on the surface
-  if (spray.active && spray.cursorPos.lengthSq() > 0) {
+  // Permanent cleaning and transient pressure feedback share one explicit hit
+  // flag, so a valid world-origin impact is accepted and a stale ray miss is not.
+  surface.updateImpact(
+    hasSurfaceImpact,
+    spray.cursorPos,
+    panOffset.x,
+    panOffset.y,
+    incomingDirection,
+    impactPressure,
+    rawDelta,
+  );
+  effects.surfaceImpact(
+    hasSurfaceImpact,
+    spray.cursorPos,
+    surface.normal,
+    incomingDirection,
+    impactPressure,
+    rawDelta,
+  );
+  if (hasSurfaceImpact) {
     surface.stamp(spray.cursorPos, panOffset.x, panOffset.y, delta);
   }
 
   dirt.update(delta);
   effects.update(delta);
-  jet.update(delta, spray.active, spray.cursorPos);
+  jet.update(delta, hasSurfaceImpact, spray.cursorPos);
 
+  if (import.meta.env.DEV) renderer.info.reset();
   composer.render();
+  if (import.meta.env.DEV) {
+    devRenderFrameInfo = {
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      points: renderer.info.render.points,
+      lines: renderer.info.render.lines,
+    };
+  }
 }
 
 renderer.setAnimationLoop(animate);

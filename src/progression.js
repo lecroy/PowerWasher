@@ -12,9 +12,11 @@ export const NOZZLE_TIERS = [
     unlockLevel: 1,
     hitHalfL: 0.85,
     hitHalfH: 0.12,
-    stampHalfL_px: 22,
-    stampHalfH_px: 5,
-    stampFraction: 0.22,
+    // The starter footprint stays just inside the level-one patio instead of
+    // washing across its full diameter in a single stationary hold.
+    stampHalfL_px: 16,
+    stampHalfH_px: 4,
+    stampFraction: 0.18,
     jetRadiusTop: 0.04,
     jetRadiusBottom: 0.12,
     jetColor: [0.02, 0.18, 0.75],
@@ -29,12 +31,12 @@ export const NOZZLE_TIERS = [
     icon: '🌊',
     promoteRating: 4,
     retainRating: 2,
-    unlockLevel: 4,
+    unlockLevel: 6,
     hitHalfL: 1.0,
     hitHalfH: 0.14,
-    stampHalfL_px: 24,
-    stampHalfH_px: 6,
-    stampFraction: 0.25,
+    stampHalfL_px: 18,
+    stampHalfH_px: 4,
+    stampFraction: 0.19,
     jetRadiusTop: 0.05,
     jetRadiusBottom: 0.14,
     jetColor: [0.05, 0.35, 0.85],
@@ -49,12 +51,12 @@ export const NOZZLE_TIERS = [
     icon: '⚡',
     promoteRating: 11,
     retainRating: 8,
-    unlockLevel: 8,
+    unlockLevel: 12,
     hitHalfL: 1.15,
     hitHalfH: 0.16,
-    stampHalfL_px: 27,
-    stampHalfH_px: 7,
-    stampFraction: 0.27,
+    stampHalfL_px: 20,
+    stampHalfH_px: 4,
+    stampFraction: 0.20,
     jetRadiusTop: 0.065,
     jetRadiusBottom: 0.17,
     jetColor: [0.10, 0.55, 0.95],
@@ -69,12 +71,12 @@ export const NOZZLE_TIERS = [
     icon: '🔱',
     promoteRating: 22,
     retainRating: 17,
-    unlockLevel: 14,
+    unlockLevel: 22,
     hitHalfL: 1.3,
     hitHalfH: 0.19,
-    stampHalfL_px: 30,
-    stampHalfH_px: 8,
-    stampFraction: 0.30,
+    stampHalfL_px: 22,
+    stampHalfH_px: 4,
+    stampFraction: 0.21,
     jetRadiusTop: 0.08,
     jetRadiusBottom: 0.21,
     jetColor: [0.55, 0.85, 1.0],
@@ -87,6 +89,18 @@ export const NOZZLE_TIERS = [
 
 export function tierForRank(rank) {
   return NOZZLE_TIERS[Math.max(0, Math.min(NOZZLE_TIERS.length - 1, Math.floor(rank || 0)))];
+}
+
+// Surface throughput is proportional to lens area times cleaning rate. Keeping
+// this in one helper prevents par calculation and balance tests from retaining
+// stale copies of the old starter constants.
+export function cleaningThroughput(loadout) {
+  return Math.max(
+    0,
+    (loadout?.stampHalfL_px || 0)
+      * (loadout?.stampHalfH_px || 0)
+      * (loadout?.stampFraction || 0),
+  );
 }
 
 // Next locked tier after the given tier, or null if already maxed.
@@ -128,12 +142,15 @@ export function pressureProgressState(progress, currentLevel) {
   // unlockLevel is the job that must be cleared, so the new tier is first
   // available on the following level.
   const gateLocked = currentLevel <= next.unlockLevel;
+  const ratingReady = rating >= next.promoteRating;
   return {
     fraction: gateLocked ? Math.min(0.98, fraction) : fraction,
     label: gateLocked ? `CLEAR LEVEL ${String(next.unlockLevel).padStart(2, '0')}` : `RATING / ${next.name.toUpperCase()}`,
-    value: `${rating}/${next.promoteRating}`,
+    value: gateLocked && ratingReady ? 'READY' : `${rating}/${next.promoteRating}`,
     ariaValue: gateLocked
-      ? `${next.name} unlocks after clearing level ${next.unlockLevel}; pressure rating ${rating} of ${next.promoteRating}`
+      ? `${next.name} unlocks after clearing level ${next.unlockLevel}; ${ratingReady
+        ? 'rating requirement met'
+        : `pressure rating ${rating} of ${next.promoteRating}`}`
       : `Pressure rating ${rating} of ${next.promoteRating} for ${next.name}`,
   };
 }
@@ -159,7 +176,7 @@ export const NOZZLE_SHAPES = [
     id: 1,
     name: 'Fan Spray',
     icon: '🌫️',
-    streakMilestone: 3,
+    streakMilestone: 4,
     hitScaleL: 1.25,
     hitScaleH: 1.3,
     stampScale: 0.65,
@@ -170,7 +187,7 @@ export const NOZZLE_SHAPES = [
     id: 2,
     name: 'Twin Jet',
     icon: '💦',
-    streakMilestone: 7,
+    streakMilestone: 10,
     hitScaleL: 1.4,
     hitScaleH: 1.3,
     stampScale: 0.60,
@@ -182,7 +199,7 @@ export const NOZZLE_SHAPES = [
     id: 3,
     name: 'Vortex',
     icon: '🌀',
-    streakMilestone: 12,
+    streakMilestone: 18,
     hitScaleL: 1.6,
     hitScaleH: 1.5,
     stampScale: 0.48,
@@ -227,6 +244,7 @@ export function composeTierShape(tier, shape) {
     jetSkin: shape.jetSkin,
     dualLens: !!shape.dualLens,
     armorBonus: shape.armorBonus || 0,
-    armorDamage: (tier.armorDamage || 1) + (shape.armorBonus || 0),
+    // Even the best loadout must still read large armored chunks as resistant.
+    armorDamage: Math.min(2, (tier.armorDamage || 1) + (shape.armorBonus || 0)),
   };
 }
