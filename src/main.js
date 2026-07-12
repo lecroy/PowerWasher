@@ -8,6 +8,7 @@ import { VignetteShader } from 'three/examples/jsm/shaders/VignetteShader.js';
 
 import { createSurface } from './surface.js';
 import { DirtSystem } from './dirtSystem.js';
+import { VegetationSystem } from './vegetation.js';
 import { Spray } from './spray.js';
 import { Effects } from './effects.js';
 import { WaterJet } from './waterJet.js';
@@ -195,10 +196,17 @@ const clock  = new THREE.Clock();
 const surface = createSurface(scene);
 const surfaceMesh = surface.mesh;
 const dirt   = new DirtSystem(scene, surfaceMesh);
+const vegetation = new VegetationSystem(surfaceMesh, renderer);
 const spray  = new Spray(scene, camera);
 const effects = new Effects(scene, camera);
 const jet    = new WaterJet(scene, camera);
 const impactDirection = new THREE.Vector3(0, 0, -1);
+
+function applyScenePan(x, y) {
+  surface.setPan(x, y);
+  dirt.setOffset(x, y);
+  vegetation.setPan(x, y);
+}
 
 // ── Performance progression + generated campaign state ──────────────────────
 let progress = loadProgress();
@@ -278,6 +286,7 @@ const initialSurfaceThemeReady = surface.setTheme(currentLevel);
 dirt.setTheme(currentLevel);
 dirt.setShape(currentLevel.shape);
 surface.setRegion(currentLevel.region);
+vegetation.setLevel(currentLevel);
 
 function startWave() {
   dirt.setWave(waveNumber);
@@ -419,8 +428,7 @@ if (import.meta.env.DEV) {
         THREE.MathUtils.clamp(x, currentPanLimits.minX, currentPanLimits.maxX),
         THREE.MathUtils.clamp(y, currentPanLimits.minY, currentPanLimits.maxY),
       );
-      surface.setPan(panOffset.x, panOffset.y);
-      dirt.setOffset(panOffset.x, panOffset.y);
+      applyScenePan(panOffset.x, panOffset.y);
       return panOffset.toArray();
     },
     projectSurfacePoint(x, y, panX = panOffset.x, panY = panOffset.y) {
@@ -472,6 +480,7 @@ if (import.meta.env.DEV) {
       reachability: navigationReachability(),
     },
     surface: surface.debugInfo(),
+    vegetation: vegetation.debugInfo(),
     par: currentWavePar ? { ...currentWavePar } : null,
     debris: {
       active: dirt.objects.length,
@@ -507,14 +516,14 @@ async function advanceToNextWave() {
   dirt.setTheme(currentLevel);
   dirt.setShape(currentLevel.shape);
   surface.setRegion(currentLevel.region);
+  vegetation.setLevel(currentLevel);
   // Keep the result modal (and its busy Next button) in place until the exact
   // dirty/substrate pair is decoded, preventing a one-frame wrong reveal.
   await surfaceThemeReady;
   ui.hideCleanMessage();
   configurePanForCurrentLevel(true);
   panVel.set(0, 0);
-  surface.setPan(panOffset.x, panOffset.y);
-  dirt.setOffset(panOffset.x, panOffset.y);
+  applyScenePan(panOffset.x, panOffset.y);
   dirt.resetChunks();
   surface.resetMask();
   effects.resetSurfaceImpact();
@@ -746,8 +755,7 @@ function sprayAimInfo() {
 }
 
 configurePanForCurrentLevel(true);
-surface.setPan(panOffset.x, panOffset.y);
-dirt.setOffset(panOffset.x, panOffset.y);
+applyScenePan(panOffset.x, panOffset.y);
 
 // ── Input ─────────────────────────────────────────────────────────────────────
 let audioReady = false;
@@ -791,8 +799,7 @@ window.addEventListener('resize', () => {
   composer.setSize(w, h);
   smaaPass.setSize(w * pr, h * pr);
   configurePanForCurrentLevel(false);
-  surface.setPan(panOffset.x, panOffset.y);
-  dirt.setOffset(panOffset.x, panOffset.y);
+  applyScenePan(panOffset.x, panOffset.y);
   const clampedAim = setSprayAim(aimX, aimY);
   prevMX = clampedAim.x;
   prevMY = clampedAim.y;
@@ -826,8 +833,7 @@ function animate() {
   if (clampedPanX !== panOffset.x) panVel.x = 0;
   if (clampedPanY !== panOffset.y) panVel.y = 0;
   panOffset.set(clampedPanX, clampedPanY);
-  surface.setPan(panOffset.x, panOffset.y);
-  dirt.setOffset(panOffset.x, panOffset.y);
+  applyScenePan(panOffset.x, panOffset.y);
   if (!respawnPending) {
     dirt.revealChunks(panOffset.x, panOffset.y);
     ui.syncTargets(dirt.objects.length);

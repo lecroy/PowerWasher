@@ -23,6 +23,14 @@ import {
   computeParForWave,
   loadProgress,
 } from '../src/streak.js';
+import {
+  generateVegetationLayout,
+  regionIntersectsDisk,
+  VEGETATION_CAPACITY,
+  VEGETATION_CLEARANCE,
+  VEGETATION_EDGE_BELT,
+  vegetationPlacementIsClear,
+} from '../src/vegetationLayout.js';
 
 const CAMPAIGN_SEED = 0x12345678;
 
@@ -407,4 +415,38 @@ test('late par remains normalized to the equipped loadout after clamping', () =>
   assert.ok(maxPar.throughput > basePar.throughput);
   assert.ok(maxPar.parTime < basePar.parTime);
   assert.equal(max.armorDamage, 2);
+});
+
+test('edge vegetation is deterministic without changing the level generator', () => {
+  const level = generateLevel(12, CAMPAIGN_SEED);
+  const first = generateVegetationLayout(level);
+  const second = generateVegetationLayout(level);
+  assert.equal(first.signature, second.signature);
+  assert.deepEqual(first.placements, second.placements);
+  assert.equal(level.region.signature, generateLevel(12, CAMPAIGN_SEED).region.signature);
+
+  const alternate = generateVegetationLayout(generateLevel(12, CAMPAIGN_SEED + 1));
+  assert.notEqual(first.signature, alternate.signature);
+});
+
+test('every vegetation footprint stays in a bounded belt outside the washable mask', () => {
+  for (const seed of [CAMPAIGN_SEED, 0xdecafbad, 0x50a5e21d]) {
+    for (const wave of [1, 4, 7, 12, 25, 100]) {
+      const level = generateLevel(wave, seed);
+      const layout = generateVegetationLayout(level);
+      assert.ok(layout.instanceCount > 0);
+      assert.equal(layout.instanceCount, layout.placements.length);
+      assert.ok(layout.instanceCount <= VEGETATION_CAPACITY);
+      assert.ok(layout.minClearance >= VEGETATION_CLEARANCE - 1e-9);
+      for (const placement of layout.placements) {
+        assert.equal(vegetationPlacementIsClear(level.region, placement), true);
+        assert.equal(regionIntersectsDisk(
+          level.region,
+          placement.x,
+          placement.y,
+          VEGETATION_EDGE_BELT,
+        ), true);
+      }
+    }
+  }
 });

@@ -23,17 +23,17 @@ const CLEAN_SAMPLE_STRIDE = 2;
 // upper edge — the point where the surface *looks* fully washed.
 const CLEAN_BYTE = Math.ceil(0.52 * 255);
 
-// Displaced grime collects in a lightweight half-resolution gameplay mask.
-// CLEAN_SAMPLE_STRIDE is also two, so each completion probe maps exactly to one
-// buildup texel while active uploads remain limited to 256 KiB.
+// A trace of displaced grime collects in a lightweight half-resolution visual
+// mask. Its cap never exceeds the clean threshold, so this accent cannot block
+// completion or force a second pass over an area the player already washed.
 const BUILDUP_SIZE = MASK_SIZE / CLEAN_SAMPLE_STRIDE;
 const BUILDUP_CLEAN_BYTE = 8;
-const BUILDUP_MAX_BYTE = 72;
-const BUILDUP_DEPOSIT_FRACTION = 0.075;
+const BUILDUP_MAX_BYTE = BUILDUP_CLEAN_BYTE;
+const BUILDUP_DEPOSIT_FRACTION = 0.01;
 const BUILDUP_CLEAR_RATE = 255 / 0.08;
-const BUILDUP_INNER_RADIUS = 0.52;
-const BUILDUP_PEAK_RADIUS = 0.82;
-const BUILDUP_OUTER_RADIUS = 1.05;
+const BUILDUP_INNER_RADIUS = 0.54;
+const BUILDUP_PEAK_RADIUS = 0.65;
+const BUILDUP_OUTER_RADIUS = 0.78;
 const BUILDUP_CELL_W = MASK_W / BUILDUP_SIZE;
 const BUILDUP_CELL_H = MASK_H / BUILDUP_SIZE;
 
@@ -603,14 +603,11 @@ export function createSurface(scene) {
         // fully cleaned texel therefore remains visually and logically stable.
         vec3 responsiveDirtyColor = dirtyColor * (1.0 - washResponse);
         vec3 playableColor = mix(responsiveDirtyColor, cleanColor, clean);
-        // Displaced grime is darker and wetter than the base dirt and can sit
-        // over revealed substrate until a later nozzle pass clears it.
-        // Match the gameplay-clear threshold (8/255): once a pooled texel can
-        // block completion it gets a readable minimum dark lip, then deepens
-        // smoothly as more displaced material collects there.
+        // Displaced grime remains only as a faint wet lip. The CPU mask is
+        // capped at the clean threshold, so this never becomes a second task.
         float buildupGate = smoothstep(0.027, 0.037, rawBuildup);
         float buildupBody = smoothstep(0.032, 0.22, rawBuildup);
-        float buildupVisible = buildupGate * mix(0.18, 0.48, buildupBody);
+        float buildupVisible = buildupGate * mix(0.08, 0.16, buildupBody);
         vec3 buildupColor = dirtyColor * 0.48;
         playableColor = mix(playableColor, buildupColor, buildupVisible);
 
@@ -851,9 +848,8 @@ export function createSurface(scene) {
       const buildupCenterX = (lx + MASK_W / 2) / MASK_W * BUILDUP_SIZE;
       const buildupCenterY = (ly + MASK_H / 2) / MASK_H * BUILDUP_SIZE;
 
-      // Existing edge buildup is washed first. Freshly displaced material is
-      // deposited afterward, so a moving pass can leave a slight persistent
-      // lip while continued dwell on an already-clean spot converges to zero.
+      // Existing edge residue is washed first. A moving pass can leave a very
+      // faint visual lip, but its capped value always counts as clean.
       const clearedMass = clearBuildupAt(buildupCenterX, buildupCenterY, elapsed);
 
       // Lens-shaped stamp matching the nozzle sliver (elongated along local X).
