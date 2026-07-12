@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import plasterUrl from '../assets/textures/rough_plaster_brick_04_diff_4k.jpg?url';
 import rustyUrl   from '../assets/textures/rusty_metal_02_diff_4k.jpg?url';
+// The moss_01 pack is an alpha-cutout sprite sheet (black where alpha=0), so
+// it cannot wrap solid geometry — the tileable leaf-litter photo from the
+// same folder is what actually reads as moss on a chunk.
+import mossUrl    from '../assets/textures/grass/forest_leaves_02_diffuse_4k.jpg?url';
 import { createSeededRng, regionContains } from './levels.js';
 
 const _tLoader = new THREE.TextureLoader();
@@ -13,24 +17,40 @@ function _loadTex(url) {
 }
 const plasterTex = _loadTex(plasterUrl);
 const rustyTex   = _loadTex(rustyUrl);
+const mossTex    = _loadTex(mossUrl);
 
-const COLORS = [
-  0xc26a3a,  // bright brick red
-  0x7cbd4a,  // bright grass green
-  0xe0ac4a,  // sandy gold
-  0x5ba832,  // vivid forest green
-  0xd67a44,  // terra cotta
-  0x9aab4e,  // olive green
-  0xe89a4a,  // warm amber
-  0x5cc23c,  // vivid grass
-  0xc8a06e,  // tan grime
-  0xa06838,  // medium brown
+// Muted, well-lit earth palette — greys, browns, mossy greens; brightness
+// comes from the scene lights, not from saturated tints or emissive glow.
+// Each variant pairs its tint with the texture that sells it: moss for the
+// organic greens, plaster grit for the mineral greys and browns.
+// Note: these tints MULTIPLY against mid-dark diffuse maps, so they sit well
+// above the target on-screen tone — a mid-grey tint over the plaster/moss
+// textures lands near charcoal, not grey.
+const DIRT_VARIANTS = [
+  { color: 0xbdb4a2, tex: 'plaster' }, // warm stone grey
+  { color: 0xa39c8c, tex: 'plaster' }, // dry mud
+  { color: 0xb09877, tex: 'plaster' }, // packed earth
+  { color: 0xcfc6b0, tex: 'plaster' }, // pale silt
+  { color: 0x8d8271, tex: 'plaster' }, // dark loam
+  { color: 0xb5a488, tex: 'plaster' }, // driftwood brown
+  { color: 0x9cb37e, tex: 'moss' },    // mossy olive
+  { color: 0x87a06b, tex: 'moss' },    // deep moss
+  { color: 0xa8b493, tex: 'moss' },    // sage grey-green
+  { color: 0xb7bb8a, tex: 'moss' },    // lichen
 ];
 
+const VARIANT_TEXTURES = { plaster: plasterTex, moss: mossTex };
+
+// Accepts theme overrides as plain hex values or {color, tex} variants.
+function normalizeVariant(entry) {
+  if (typeof entry === 'number') return { color: entry, tex: 'plaster' };
+  return entry;
+}
+
 const SIZE_CLASSES = [
-  { name: 'small',  min: 0.3, max: 0.6, points: 10,  weight: 0.45 },
-  { name: 'medium', min: 0.7, max: 1.1, points: 25,  weight: 0.35 },
-  { name: 'large',  min: 1.2, max: 1.8, points: 50,  weight: 0.20 }
+  { name: 'small',  min: 0.28, max: 0.52, points: 10,  weight: 0.45 },
+  { name: 'medium', min: 0.6,  max: 0.9,  points: 25,  weight: 0.35 },
+  { name: 'large',  min: 0.95, max: 1.3,  points: 50,  weight: 0.20 }
 ];
 
 const COS35 = Math.cos(0.35);
@@ -85,15 +105,17 @@ function disposeMeshTree(root) {
   });
 }
 
-// Single material factory
-function _makeMaterial(colorHex, emissiveIntensity = 0.45, texMap = null) {
+// Single material factory. Dirt should read as matte, well-lit matter — the
+// low emissive floor only keeps shadowed faces from going dead black, it must
+// never make a chunk glow like candy.
+function _makeMaterial(colorHex, emissiveIntensity = 0.1, texMap = null) {
   return new THREE.MeshStandardMaterial({
     color:  colorHex,
     map:    texMap,
     emissive: colorHex,
     emissiveIntensity,
-    roughness: texMap ? 0.62 : 0.45,
-    metalness: 0.05,
+    roughness: texMap ? 0.82 : 0.68,
+    metalness: 0.02,
     transparent: true,
     opacity: 1,
   });
@@ -114,7 +136,7 @@ export class DirtSystem {
     this._hitPoints = new Map();
     // Chunk → mesh array for culling streamed pieces
     this._chunkMeshes = new Map();
-    this._chunkColors = null; // null = use default COLORS palette
+    this._chunkColors = null; // null = use default DIRT_VARIANTS palette
     this._spawnSample = null; // null = use default full-field uniform spawn
     this._region = null; // null = no constraint (revealChunks can spawn anywhere)
     this._maxPieces = null; // null = keep the wave-indexed count as-is
@@ -323,23 +345,28 @@ export class DirtSystem {
       ?? Math.min(0.12, this._wave * 0.015);
 
     let colorHex, isGold = false, isArmored = false, isCluster = false;
-    let emissive = 0.28;
+    let emissive = 0.14;
+    let variantTex = 'plaster';
 
+    // Specials stay one readable step warmer/cooler than the earth palette,
+    // but inside the same muted register — no candy saturation.
     if (roll < goldChance) {
       isGold = true;
-      colorHex = 0xe8b830;  // saturated gold — pops against midtone surface
-      emissive = 0.65;
+      colorHex = 0xd9b054;  // aged brass — still the "reward" glint
+      emissive = 0.35;
     } else if (roll < goldChance + clusterChance) {
       isCluster = true;
-      colorHex = 0xd8722e;  // saturated rust-orange
-      emissive = 0.25;
+      colorHex = 0xb07c42;  // dark ochre, reads special without going orange
+      emissive = 0.16;
     } else if (roll < goldChance + clusterChance + armorChance) {
       isArmored = true;
-      colorHex = 0x7ea0a8;  // blue-gray steel, distinct from earthy normals
-      emissive = 0.12;
+      colorHex = 0x8a9ba0;  // desaturated steel, distinct from earthy normals
+      emissive = 0.1;
     } else {
-      const palette = this._chunkColors ?? COLORS;
-      colorHex = palette[Math.floor(this._rng() * palette.length)];
+      const palette = this._chunkColors ?? DIRT_VARIANTS;
+      const variant = normalizeVariant(palette[Math.floor(this._rng() * palette.length)]);
+      colorHex = variant.color;
+      variantTex = variant.tex;
     }
 
     const geometryKind = pickGeometryKind(this._rng);
@@ -374,8 +401,9 @@ export class DirtSystem {
       ? (sizeClass === SIZE_CLASSES[2] ? 3 : 2) + (this._debrisTuning?.armorHpBonus || 0)
       : 1;
 
-    // Texture: armored → rusty metal, gold → none (shiny clean), others → plaster
-    const texMap = isArmored ? rustyTex : (isGold ? null : plasterTex);
+    // Texture: armored → rusty metal, gold → none (clean glint), others →
+    // their variant's map (moss for organic greens, plaster for mineral tones)
+    const texMap = isArmored ? rustyTex : (isGold ? null : VARIANT_TEXTURES[variantTex]);
 
     const mesh = new THREE.Mesh(makeGeometry(size, geometryKind), _makeMaterial(colorHex, emissive, texMap));
     mesh.rotation.set(this._rng() * Math.PI, this._rng() * Math.PI, this._rng() * Math.PI);
@@ -444,9 +472,10 @@ export class DirtSystem {
   }
 
   _spawnSmallAt(worldPos, chunkKey = null) {
-    let size = randomRange(this._rng, 0.3, 0.55);
-    const smallPalette = this._chunkColors ?? COLORS;
-    const colorHex = smallPalette[Math.floor(this._rng() * smallPalette.length)];
+    let size = randomRange(this._rng, 0.28, 0.5);
+    const smallPalette = this._chunkColors ?? DIRT_VARIANTS;
+    const variant = normalizeVariant(smallPalette[Math.floor(this._rng() * smallPalette.length)]);
+    const colorHex = variant.color;
     const geometryKind = pickGeometryKind(this._rng);
     const footprintFactor = GEOMETRY_RADIUS_FACTORS[geometryKind];
 
@@ -478,7 +507,7 @@ export class DirtSystem {
       return null;
     }
 
-    const mesh = new THREE.Mesh(makeGeometry(size, geometryKind), _makeMaterial(colorHex, 0.22, plasterTex));
+    const mesh = new THREE.Mesh(makeGeometry(size, geometryKind), _makeMaterial(colorHex, 0.14, VARIANT_TEXTURES[variant.tex]));
     mesh.rotation.set(this._rng() * Math.PI, this._rng() * Math.PI, this._rng() * Math.PI);
 
     const pos = new THREE.Vector3(u, v, 0);
