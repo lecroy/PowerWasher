@@ -239,6 +239,13 @@ test('surface material roles keep wood clean and cover it with contrasting milde
         assert.equal(dirtyKeys.has(level.dirtyAssetKey), true);
         assert.equal(cleanKeys.has(level.cleanAssetKey), true);
         assert.notEqual(level.dirtyAssetKey, 'wood-siding');
+        if (level.cleanAssetKey === 'wood-siding') {
+          assert.equal(level.cleanSparkleStrength, 0);
+          assert.ok(level.cleanGlossStrength >= 0.18);
+        } else {
+          assert.ok(level.cleanSparkleStrength >= 0.14);
+          assert.equal(level.cleanGlossStrength, 0);
+        }
         if (level.cleanAssetKey !== 'wood-siding') continue;
         woodThemes++;
         assert.equal(level.dirtyAssetKey, 'green-mildew-grime');

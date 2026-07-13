@@ -47,6 +47,7 @@ const IMPACT_MOVE_INTERVAL = 0.04;
 const IMPACT_MOVE_DISTANCE = 0.55;
 const MIN_IMPACT_PRESSURE = 0.82;
 const MAX_IMPACT_PRESSURE = 2.11;
+const COMPLETION_SWEEP_DURATION = 1.05;
 
 export function createSurface(scene) {
   const geometry = new THREE.PlaneGeometry(300, 300);
@@ -82,6 +83,8 @@ export function createSurface(scene) {
     themeId: 'initial',
     dirtyAssetKey: 'concrete-grime',
     cleanAssetKey: 'white-polystyrene',
+    cleanSparkleStrength: 0.15,
+    cleanGlossStrength: 0,
   };
   let preloadedTheme = null;
   let pendingPreloadUrls = new Set();
@@ -458,6 +461,9 @@ export function createSurface(scene) {
       buildupMask:  { value: buildupTexture },
       regionMask:   { value: regionTexture },
       washTime:     { value: 0 },
+      completionSweepStart: { value: -1000 },
+      completionSweepDuration: { value: COMPLETION_SWEEP_DURATION },
+      viewportSize: { value: new THREE.Vector2(1, 1) },
       washPulse:    { value: washPulseUniforms },
       washFlow:     { value: washFlowUniforms },
       dirtySurface: { value: concreteTex },
@@ -474,6 +480,8 @@ export function createSurface(scene) {
       dirtyTintLine:    { value: new THREE.Vector3(0.88, 0.82, 0.70) },
       cleanTintBase:    { value: new THREE.Vector3(0.82, 0.86, 0.88) },
       cleanTintLine:    { value: new THREE.Vector3(0.72, 0.82, 0.86) },
+      cleanSparkleStrength: { value: 0.15 },
+      cleanGlossStrength:   { value: 0.0 },
       outsideTint:      { value: new THREE.Vector3(0.55, 0.72, 0.42) },
       // Kept below the bloom pass's luminance threshold (~0.82) so the line
       // stays crisp instead of blowing out into a big soft halo.
@@ -482,16 +490,25 @@ export function createSurface(scene) {
     vertexShader: `
       varying vec2 vUv;
       varying float vFogDepth;
+      varying vec3 vViewPosition;
+      varying vec3 vViewNormal;
+      varying vec3 vViewTangent;
       void main() {
         vUv = uv;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vFogDepth = -mv.z;
+        vViewPosition = -mv.xyz;
+        vViewNormal = normalize(normalMatrix * normal);
+        vViewTangent = normalize(mat3(modelViewMatrix) * vec3(1.0, 0.0, 0.0));
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: `
       varying vec2 vUv;
       varying float vFogDepth;
+      varying vec3 vViewPosition;
+      varying vec3 vViewNormal;
+      varying vec3 vViewTangent;
       uniform vec3  fogColor;
       uniform float fogNear;
       uniform float fogFar;
@@ -500,6 +517,9 @@ export function createSurface(scene) {
       uniform sampler2D buildupMask;
       uniform sampler2D regionMask;
       uniform float washTime;
+      uniform float completionSweepStart;
+      uniform float completionSweepDuration;
+      uniform vec2  viewportSize;
       uniform vec4  washPulse[${IMPACT_PULSE_CAPACITY}];
       uniform vec4  washFlow[${IMPACT_PULSE_CAPACITY}];
       uniform sampler2D dirtySurface;
@@ -515,8 +535,16 @@ export function createSurface(scene) {
       uniform vec3  dirtyTintLine;
       uniform vec3  cleanTintBase;
       uniform vec3  cleanTintLine;
+      uniform float cleanSparkleStrength;
+      uniform float cleanGlossStrength;
       uniform vec3  outsideTint;
       uniform vec3  regionEdgeColor;
+
+      float sparkleHash(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
 
       void main() {
         // surface-local coords scrolled by pan
@@ -553,6 +581,87 @@ export function createSurface(scene) {
         vec3 cleanBase  = clamp(cleanLifted * cleanTintBase, 0.0, 1.0);
         vec3 cleanLine  = clamp(cleanLifted * cleanTintLine, 0.0, 1.0);
         vec3 cleanColor = mix(cleanBase, cleanLine, g * 0.28);
+
+        // Sparse pinpricks twinkle in surface-local space, so the polished
+        // polystyrene finish remains registered while the level pans.
+        if (cleanSparkleStrength > 0.001) {
+          vec2 sparkleGrid = local / 0.62;
+          vec2 sparkleCell = floor(sparkleGrid);
+          vec2 sparklePoint = fract(sparkleGrid) - 0.5;
+          float sparkleSeed = sparkleHash(sparkleCell);
+          vec2 sparkleJitter = vec2(
+            sparkleHash(sparkleCell + vec2(11.7, 7.3)),
+            sparkleHash(sparkleCell + vec2(41.1, 29.9))
+          ) * 0.46 - 0.23;
+          float sparkleDistance = length(sparklePoint - sparkleJitter);
+          float sparkleAa = max(fwidth(sparkleDistance) * 1.25, 0.003);
+          vec2 sparkleDelta = abs(sparklePoint - sparkleJitter);
+          vec2 sparkleArmAa = max(fwidth(sparkleDelta) * 1.25, vec2(0.003));
+          float sparkleCore = 1.0 - smoothstep(
+            0.035,
+            0.035 + sparkleAa,
+            sparkleDistance
+          );
+          float sparkleArmX = (1.0 - smoothstep(
+            0.012,
+            0.012 + sparkleArmAa.y,
+            sparkleDelta.y
+          )) * (1.0 - smoothstep(0.04, 0.13, sparkleDelta.x));
+          float sparkleArmY = (1.0 - smoothstep(
+            0.012,
+            0.012 + sparkleArmAa.x,
+            sparkleDelta.x
+          )) * (1.0 - smoothstep(0.04, 0.13, sparkleDelta.y));
+          float sparklePointMask = max(
+            sparkleCore,
+            max(sparkleArmX, sparkleArmY) * 0.45
+          );
+          float sparkleSparse = smoothstep(0.88, 0.97, sparkleSeed);
+          float sparklePhaseSeed = sparkleHash(
+            sparkleCell + vec2(73.1, 19.3)
+          );
+          float sparklePhase = abs(
+            fract(washTime * 0.18 + sparklePhaseSeed) - 0.5
+          );
+          float sparkleTwinkle = 1.0 - smoothstep(0.0, 0.13, sparklePhase);
+          float sparkle = sparklePointMask
+            * sparkleSparse
+            * sparkleTwinkle
+            * cleanSparkleStrength;
+          cleanColor = clamp(
+            cleanColor + vec3(0.36, 0.46, 0.58) * sparkle,
+            0.0,
+            1.0
+          );
+        }
+
+        // A broad anisotropic sky reflection follows the horizontal plank
+        // grain. It is view-dependent but deliberately restrained so the wood
+        // reads as polished rather than metallic or wet.
+        if (cleanGlossStrength > 0.001) {
+          vec3 finishNormal = normalize(vViewNormal);
+          vec3 finishView = normalize(vViewPosition);
+          vec3 finishTangent = normalize(
+            vViewTangent - finishNormal * dot(vViewTangent, finishNormal)
+          );
+          vec3 finishBitangent = normalize(cross(finishNormal, finishTangent));
+          vec3 finishLight = normalize(vec3(-0.25, 0.38, 1.0));
+          vec3 finishHalf = normalize(finishView + finishLight);
+          float finishNdh = max(dot(finishNormal, finishHalf), 0.0);
+          float crossGrain = 1.0 - abs(dot(finishBitangent, finishHalf));
+          float anisotropicSheen = pow(
+            max(finishNdh * mix(0.78, 1.0, crossGrain), 0.0),
+            14.0
+          );
+          float edgeSheen = 1.0 - max(dot(finishNormal, finishView), 0.0);
+          edgeSheen *= edgeSheen;
+          float grainLuma = dot(cleanLifted, vec3(0.299, 0.587, 0.114));
+          float grainPolish = mix(0.72, 1.0, smoothstep(0.32, 0.78, grainLuma));
+          float reflection = cleanGlossStrength
+            * grainPolish
+            * (anisotropicSheen * 0.65 + edgeSheen * 0.35);
+          cleanColor = mix(cleanColor, vec3(0.76, 0.88, 0.94), min(reflection, 0.14));
+        }
 
         // Organic, matte out-of-bounds material. It deliberately receives no
         // perspective grid and never samples the clean mask.
@@ -611,6 +720,63 @@ export function createSurface(scene) {
         vec3 buildupColor = dirtyColor * 0.48;
         playableColor = mix(playableColor, buildupColor, buildupVisible);
 
+        // Completion gets one view-space light pass so even a large panned job
+        // celebrates the surface currently in front of the player. Only clean
+        // texels receive it; the region mask below keeps it off the grass.
+        float completionAge = (
+          washTime - completionSweepStart
+        ) / completionSweepDuration;
+        float completionAlive = step(0.0, completionAge)
+          * (1.0 - step(1.0, completionAge));
+        float completionT = clamp(completionAge, 0.0, 1.0);
+        // Enter and leave briskly, then linger near the center where even the
+        // compact onboarding surfaces can hold the gleam for several frames.
+        float completionCentered = completionT * 2.0 - 1.0;
+        float completionEase = 0.5
+          + 0.5 * completionCentered * completionCentered * completionCentered;
+        vec2 completionScreenUv = gl_FragCoord.xy / max(viewportSize, vec2(1.0));
+        float completionCoordinate = dot(completionScreenUv, vec2(0.82, 0.18));
+        float completionFront = mix(-0.16, 1.16, completionEase);
+        float completionDelta = completionCoordinate - completionFront;
+        float completionBroad = 1.0 - smoothstep(
+          0.025,
+          0.17,
+          abs(completionDelta)
+        );
+        float completionCrest = 1.0 - smoothstep(
+          0.008,
+          0.032,
+          abs(completionDelta)
+        );
+        float completionTrail = smoothstep(-0.22, -0.03, completionDelta)
+          * (1.0 - smoothstep(-0.03, 0.03, completionDelta));
+        float completionStrength = completionAlive * clean * clamp(
+          completionBroad * 0.14
+            + completionTrail * 0.08
+            + completionCrest * 0.34,
+          0.0,
+          0.48
+        );
+        vec3 completionCool = vec3(0.55, 0.90, 1.15);
+        vec3 completionWarm = vec3(1.15, 0.78, 0.32);
+        float completionGlossy = step(0.001, cleanGlossStrength);
+        vec3 completionTint = mix(
+          completionCool,
+          completionWarm,
+          completionGlossy
+        );
+        // A cool silver crest on polystyrene and a warmer gold crest on wood
+        // make the pass legible even when the clean substrate is nearly white.
+        float completionCrestTint = completionAlive
+          * clean
+          * completionCrest
+          * mix(0.18, 0.32, completionGlossy);
+        playableColor = mix(playableColor, completionTint, completionCrestTint);
+        // The broader glow is additive so it briefly catches the existing bloom.
+        playableColor += completionTint
+          * completionStrength
+          * mix(0.20, 0.58, completionGlossy);
+
         // Grass owns every zero in the canonical region mask. Linear sampling
         // plus derivatives gives authored circles and arbitrary maze corridors
         // the same crisp, antialiased contact seam.
@@ -642,6 +808,16 @@ export function createSurface(scene) {
   const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion).normalize();
   // Inverse quaternion: converts world hit position → surface-local coords
   const invQ = mesh.quaternion.clone().invert();
+  let completionSweepCount = 0;
+
+  function resetCompletionSweep() {
+    material.uniforms.completionSweepStart.value = -1000;
+  }
+
+  function startCompletionSweep() {
+    material.uniforms.completionSweepStart.value = impactClock;
+    completionSweepCount++;
+  }
 
   return {
     mesh,
@@ -649,6 +825,13 @@ export function createSurface(scene) {
 
     setPan(x, y) {
       material.uniforms.panOffset.value.set(x, y);
+    },
+
+    setViewportSize(width, height) {
+      material.uniforms.viewportSize.value.set(
+        Math.max(1, Number(width) || 1),
+        Math.max(1, Number(height) || 1),
+      );
     },
 
     // Fire-and-forget: decode the next grime/substrate pair before transition.
@@ -702,12 +885,16 @@ export function createSurface(scene) {
         u.dirtyTintLine.value.fromArray(theme.dirtyTintLine);
         u.cleanTintBase.value.fromArray(theme.cleanTintBase);
         u.cleanTintLine.value.fromArray(theme.cleanTintLine);
+        u.cleanSparkleStrength.value = theme.cleanSparkleStrength;
+        u.cleanGlossStrength.value = theme.cleanGlossStrength;
 
         currentThemeUrls = { dirty: dirtyUrl, clean: cleanUrl };
         currentThemeInfo = {
           themeId: theme.themeId,
           dirtyAssetKey: theme.dirtyAssetKey,
           cleanAssetKey: theme.cleanAssetKey,
+          cleanSparkleStrength: theme.cleanSparkleStrength,
+          cleanGlossStrength: theme.cleanGlossStrength,
         };
         if (
           preloadedTheme
@@ -735,6 +922,7 @@ export function createSurface(scene) {
       regionData.set(region.data);
       regionTexture.needsUpdate = true;
       clearImpactPulses();
+      resetCompletionSweep();
       resetBuildup();
       material.uniforms.washTime.value = impactClock;
       currentRegion = region;
@@ -904,6 +1092,7 @@ export function createSurface(scene) {
       maskData.fill(0);
       maskTexture.needsUpdate = true;
       clearImpactPulses();
+      resetCompletionSweep();
       resetBuildup();
       material.uniforms.washTime.value = impactClock;
       cleanFractionCache = 0;
@@ -911,6 +1100,24 @@ export function createSurface(scene) {
       cleanStatusCache.global = 0;
       cleanStatusCache.minSector = 0;
       cleanSamplesDirty = false;
+    },
+
+    // Completion thresholds intentionally leave a little tolerance for play,
+    // but the victory shot should show an immaculate result. This visual snap
+    // also clears the tiny displaced-grime accent and any active impact rings.
+    complete({ animate = true } = {}) {
+      maskData.fill(255);
+      maskTexture.needsUpdate = true;
+      clearImpactPulses();
+      resetBuildup();
+      material.uniforms.washTime.value = impactClock;
+      cleanFractionCache = 1;
+      cleanMinSectorCache = 1;
+      cleanStatusCache.global = 1;
+      cleanStatusCache.minSector = 1;
+      cleanSamplesDirty = false;
+      if (animate) startCompletionSweep();
+      else resetCompletionSweep();
     },
 
     // DEV/test helper: wash a deterministic fraction of the playable region,
@@ -985,6 +1192,11 @@ export function createSurface(scene) {
       const latestFlow = impactLatestIndex >= 0
         ? washFlowUniforms[impactLatestIndex]
         : null;
+      const completionStart = material.uniforms.completionSweepStart.value;
+      const completionStarted = completionStart >= 0;
+      const completionElapsed = completionStarted
+        ? impactClock - completionStart
+        : 0;
       return {
         theme: { ...currentThemeInfo },
         outsideAssetKey: 'forest-leaves-grass',
@@ -1013,6 +1225,15 @@ export function createSurface(scene) {
           innerRadius: BUILDUP_INNER_RADIUS,
           peakRadius: BUILDUP_PEAK_RADIUS,
           outerRadius: BUILDUP_OUTER_RADIUS,
+        },
+        completionSweep: {
+          active: completionStarted
+            && completionElapsed >= 0
+            && completionElapsed < COMPLETION_SWEEP_DURATION,
+          elapsed: Math.max(0, completionElapsed),
+          duration: COMPLETION_SWEEP_DURATION,
+          count: completionSweepCount,
+          viewport: material.uniforms.viewportSize.value.toArray(),
         },
         impact: {
           capacity: IMPACT_PULSE_CAPACITY,

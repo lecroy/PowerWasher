@@ -586,25 +586,11 @@ export class UI {
     };
   }
 
-  showCleanMessage(
-    levelName,
-    rating,
-    streakEvent,
-    pressureEvent,
-    nextWaveNumber = this._waveNumber + 1,
-    summary = null,
-  ) {
-    const liveSummary = this.getWaveStats();
-    const resultSummary = summary || liveSummary;
-    const elapsed = Number(resultSummary.elapsed || 0).toFixed(1);
-    const waveScore = Math.round(resultSummary.waveScore || 0);
-    const peakMultiplier = resultSummary.peakMultiplier || resultSummary.maxCombo || 1;
-
-    let newBest = false;
-    if (this.score > this.highScore) {
+  bankCompletionRecords() {
+    const newBest = this.score > this.highScore;
+    if (newBest) {
       this.highScore = this.score;
       writeStoredValue('pw_highScore', this.highScore);
-      newBest = true;
     }
     if (this._waveNumber > this.highWave) {
       this.highWave = this._waveNumber;
@@ -613,6 +599,25 @@ export class UI {
     this._highScoreEl.textContent = this.highScore > 0
       ? `BEST ${this.highScore.toLocaleString()}`
       : 'BEST —';
+    return { newBest };
+  }
+
+  showCleanMessage(
+    levelName,
+    rating,
+    streakEvent,
+    pressureEvent,
+    nextWaveNumber = this._waveNumber + 1,
+    summary = null,
+    recordEvent = null,
+  ) {
+    const liveSummary = this.getWaveStats();
+    const resultSummary = summary || liveSummary;
+    const elapsed = Number(resultSummary.elapsed || 0).toFixed(1);
+    const waveScore = Math.round(resultSummary.waveScore || 0);
+    const peakMultiplier = resultSummary.peakMultiplier || resultSummary.maxCombo || 1;
+
+    const { newBest } = recordEvent || this.bankCompletionRecords();
 
     this.cleanTitle.textContent = newBest ? 'NEW RECORD' : 'SURFACE CLEAR';
 

@@ -60,6 +60,8 @@ const CLEAN_MATERIALS = {
     lift: 1,
     tintBase: [0.82, 0.86, 0.88],
     tintLine: [0.72, 0.82, 0.86],
+    sparkleStrength: 0.15,
+    glossStrength: 0,
   },
   wood: {
     key: 'wood-siding',
@@ -68,6 +70,8 @@ const CLEAN_MATERIALS = {
     lift: 0.84,
     tintBase: [0.92, 0.78, 0.62],
     tintLine: [1, 0.9, 0.72],
+    sparkleStrength: 0,
+    glossStrength: 0.2,
   },
 };
 
@@ -132,6 +136,8 @@ function makeTheme(dirtyName, cleanName) {
     dirtyTintLine: dirty.tintLine,
     cleanTintBase: clean.tintBase,
     cleanTintLine: clean.tintLine,
+    cleanSparkleStrength: clean.sparkleStrength,
+    cleanGlossStrength: clean.glossStrength,
     chunkColors: null,
   };
 }

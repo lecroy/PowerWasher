@@ -31,6 +31,9 @@ const PLAYER_STORAGE_KEYS = [
   'pw_pressureUnlockScore',
 ];
 const POWER_SURGE_IMPACT_MULTIPLIER = 1.45;
+const COMPLETION_RESULTS_DELAY = 1.08;
+const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  ?? false;
 
 function resetPlayerProgress() {
   try {
@@ -195,6 +198,7 @@ scene.add(rim);
 const clock  = new THREE.Clock();
 const surface = createSurface(scene);
 const surfaceMesh = surface.mesh;
+surface.setViewportSize(renderer.domElement.width, renderer.domElement.height);
 const dirt   = new DirtSystem(scene, surfaceMesh);
 const vegetation = new VegetationSystem(surfaceMesh, renderer);
 const spray  = new Spray(scene, camera);
@@ -280,6 +284,19 @@ let waveAdvanceCommitted = false;
 let currentWavePieceCount = 0;
 let currentWavePar = null;
 let gameReady = false;
+let completionReveal = null;
+
+function showCompletionReveal(reveal) {
+  ui.showCleanMessage(
+    reveal.levelName,
+    reveal.rating,
+    reveal.streakEvent,
+    reveal.pressureEvent,
+    reveal.nextLevel,
+    reveal.summary,
+    reveal.recordEvent,
+  );
+}
 
 ui.setGameReady(false);
 const initialSurfaceThemeReady = surface.setTheme(currentLevel);
@@ -324,16 +341,20 @@ initialSurfaceThemeReady.finally(() => {
 if (progress.pendingResult?.completedLevel === waveNumber) {
   const pending = progress.pendingResult;
   respawnPending = true;
-  ui.hideTitle();
-  ui.endWaveState();
-  ui.showCleanMessage(
-    pending.levelName || currentLevel.name,
-    pending.rating,
-    pending.streakEvent,
-    pending.pressureEvent,
-    pending.nextLevel,
-    pending.summary,
-  );
+  initialSurfaceThemeReady.then(() => {
+    surface.complete({ animate: false });
+    ui.hideTitle();
+    ui.endWaveState();
+    ui.showCleanMessage(
+      pending.levelName || currentLevel.name,
+      pending.rating,
+      pending.streakEvent,
+      pending.pressureEvent,
+      pending.nextLevel,
+      pending.summary,
+      pending.recordEvent,
+    );
+  });
 }
 
 if (import.meta.env.DEV) {
@@ -495,6 +516,7 @@ async function advanceToNextWave() {
   if (!respawnPending || waveAdvanceCommitted) return;
   waveAdvanceCommitted = true;
   gameReady = false;
+  completionReveal = null;
   ui.setGameReady(false);
 
   const bankedResult = progress.pendingResult;
@@ -798,6 +820,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(w, h);
   composer.setSize(w, h);
   smaaPass.setSize(w * pr, h * pr);
+  surface.setViewportSize(renderer.domElement.width, renderer.domElement.height);
   configurePanForCurrentLevel(false);
   applyScenePan(panOffset.x, panOffset.y);
   const clampedAim = setSprayAim(aimX, aimY);
@@ -808,6 +831,15 @@ window.addEventListener('resize', () => {
 // ── Game loop ─────────────────────────────────────────────────────────────────
 function animate() {
   const rawDelta = Math.min(clock.getDelta(), 0.1);
+
+  if (completionReveal) {
+    completionReveal.delay -= rawDelta;
+    if (completionReveal.delay <= 0) {
+      const reveal = completionReveal;
+      completionReveal = null;
+      showCompletionReveal(reveal);
+    }
+  }
 
   // Slow-mo decay
   if (slowMoTimer > 0) {
@@ -948,6 +980,7 @@ function animate() {
     && (sectorTarget <= 0 || cleanStatus.minSector >= sectorTarget);
   if (surfaceComplete && !respawnPending) {
     respawnPending = true;
+    panVel.set(0, 0);
     spray.setActive(false);
     setSprayActive(false);
 
@@ -959,6 +992,7 @@ function animate() {
 
     const summary = ui.getWaveStats();
     const rating = computeStars({ ...summary, ...currentWavePar });
+    const recordEvent = ui.bankCompletionRecords();
     const {
       progress: nextProgress,
       event: streakEvent,
@@ -972,6 +1006,7 @@ function animate() {
       summary,
       streakEvent,
       pressureEvent,
+      recordEvent,
     };
     // Bank performance before opening the modal. Reload restores this result,
     // so a downgrade cannot be dodged and a level cannot be rated twice.
@@ -989,14 +1024,22 @@ function animate() {
     applyShape(NOZZLE_SHAPES[progress.shapeRank] || NOZZLE_SHAPES[0]);
     syncPressureProgress();
 
-    ui.showCleanMessage(
-      currentLevel.name,
+    const reveal = {
+      delay: prefersReducedMotion ? 0 : COMPLETION_RESULTS_DELAY,
+      levelName: currentLevel.name,
       rating,
       streakEvent,
       pressureEvent,
-      waveNumber + 1,
+      nextLevel: waveNumber + 1,
       summary,
-    );
+      recordEvent,
+    };
+    surface.complete({ animate: !prefersReducedMotion });
+    if (prefersReducedMotion) {
+      showCompletionReveal(reveal);
+    } else {
+      completionReveal = reveal;
+    }
     playCleanFanfare();
   }
 
