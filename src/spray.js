@@ -79,21 +79,28 @@ export class Spray {
     return this._brushRadius;
   }
 
-  // Returns the surface hit for this frame, or null. Call after all subject
-  // transforms have been applied and updateMatrixWorld() has run, so the
-  // stamp lands exactly where the cursor shows.
+  // Returns the surface hit for this frame, or null. Recursive: tar globs are
+  // children of the body, so the nearest hit may be a glob shielding the
+  // surface beneath it (isBody: false — no painting through tar). Call after
+  // all subject transforms have been applied and updateMatrixWorld() has run,
+  // so the stamp lands exactly where the cursor shows.
   update(delta) {
     let hit = null;
     if (this._subject) {
       this.raycaster.setFromCamera(this.ndc, this.camera);
-      const intersections = this.raycaster.intersectObject(this._subject, false);
+      const intersections = this.raycaster.intersectObject(this._subject, true);
       const first = intersections[0];
-      if (first && first.uv && first.face) {
-        this._normalMatrix.getNormalMatrix(this._subject.matrixWorld);
+      if (first && first.face) {
+        // An armored crust's wireframe shell resolves to its glob.
+        let object = first.object;
+        if (object.userData.globParent) object = object.userData.globParent;
+        this._normalMatrix.getNormalMatrix(first.object.matrixWorld);
         this.hitNormal.copy(first.face.normal).applyMatrix3(this._normalMatrix).normalize();
         hit = {
+          object,
+          isBody: object === this._subject,
           point: first.point,
-          uv: first.uv,
+          uv: first.uv ?? null,
           faceIndex: first.faceIndex,
           normal: this.hitNormal,
         };

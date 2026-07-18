@@ -674,6 +674,13 @@ export class Effects {
     };
   }
 
+  // Celebration burst for release moments: shockwave ring + droplet spray at
+  // a world position, with no mesh launch attached.
+  celebrationBurst(position, normal, strength = 1) {
+    this._fireRing(position, normal, 1.2 * strength, Math.min(1, strength));
+    this._burstDroplets(position, normal, Math.min(40, Math.round(26 * strength)), 1.25 * strength);
+  }
+
   blast(mesh, points, multiplier = 1, feedback = {}) {
     const {
       pressure = 1,

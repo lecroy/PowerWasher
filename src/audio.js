@@ -170,6 +170,44 @@ export function playUpgradeChime() {
   });
 }
 
+// Mood stinger: two-note rising chime on a disposition stage-up. Pitch climbs
+// with the stage so the arc is audible across a whole job.
+export function playMoodStinger(stageIndex = 1) {
+  const ac = getCtx();
+  const base = 392 * Math.pow(1.26, stageIndex); // G4 climbing by ~major third
+  [base, base * 1.335].forEach((freq, i) => {
+    const t = ac.currentTime + i * 0.09;
+    const osc = ac.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = freq;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.16, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    osc.connect(g).connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.3);
+  });
+}
+
+// Buoy bell: a sine fundamental with a detuned overtone that decays faster —
+// reads as struck metal without any samples.
+export function playBellTone(step = 0) {
+  const ac = getCtx();
+  const now = ac.currentTime;
+  const fundamental = 587 * Math.pow(1.19, step); // D5 stepping up
+  for (const [ratio, level, decay] of [[1, 0.3, 1.4], [2.76, 0.12, 0.5], [5.4, 0.05, 0.25]]) {
+    const osc = ac.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = fundamental * ratio;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(level, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + decay);
+    osc.connect(g).connect(masterGain);
+    osc.start(now);
+    osc.stop(now + decay + 0.05);
+  }
+}
+
 export function playCleanFanfare() {
   const ac = getCtx();
   const notes = [523, 659, 784, 1047]; // C5 E5 G5 C6

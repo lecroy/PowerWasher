@@ -16,6 +16,15 @@ export const SUBJECTS = [
     targetDims: [0.7, 1.4, 0.7], // meters (validator + load-time normalization)
     paint: { maskSize: 1024 },
     zones: null, // 8-octant fallback keeps the anti-cheese minimum without authoring
+    globTuning: {
+      // Tar globs: bonus targets riding the subject (see globSystem.js).
+      targetPieces: 8,
+      goldChance: 0.12,   // amber keepsake globs
+      armorChance: 0.22,  // hardened crusts (Power Nozzle food)
+      clusterChance: 0.15, // oil pockets that burst into droplets
+      minY: 0.3,          // keep tar above the waterline, in meters
+      seed: 11,
+    },
     difficulty: {
       // Fed to the unchanged win machine + computeParForWave/computeStars.
       completionTarget: 0.95,
@@ -34,7 +43,21 @@ export const SUBJECTS = [
       lookAtHeight: 0.72,
       startYaw: 0.4,
     },
-    release: { type: 'bobSparkle' },
+    // Old Red emotes too: googly eyes on the cream band, a listing hull that
+    // rights itself, and a lamp that blinks back on at release.
+    disposition: {
+      archetype: 'object',
+      eyes: {
+        position: [0, 0.97, 0.125],
+        forward: [0, 0, 1],
+        scale: 0.042,
+        spacing: 0.115,
+        tint: 0xd63a30, // match the hull paint
+        mouth: true,
+        mouthOffset: [0, -0.1, 0.02],
+      },
+    },
+    release: { type: 'bobSparkle', lamp: [0, 1.18, 0] },
   },
 ];
 

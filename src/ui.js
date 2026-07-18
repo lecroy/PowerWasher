@@ -242,7 +242,11 @@ export class UI {
       className: 'hud-fixed-number',
       text: '0%',
     });
-    objectiveHeading.append(waveLockup, missionLockup, this._clearanceEl);
+    // Patient mood: the disposition stage as a face, right beside the number
+    // that drives it — mood IS cleanliness.
+    this._moodEl = element('div', { id: 'mood-face', text: '' });
+    this._moodEl.setAttribute('role', 'img');
+    objectiveHeading.append(waveLockup, missionLockup, this._moodEl, this._clearanceEl);
 
     this._objectiveProgressWrap = element('div', { id: 'objective-progress-wrap' });
     this._objectiveProgressWrap.setAttribute('role', 'progressbar');
@@ -431,6 +435,17 @@ export class UI {
   // fraction: raw mask coverage 0..1; winFraction: the completion threshold.
   // Display normalizes against the threshold so a finished-looking surface
   // honestly reads 100% instead of stalling at 97%.
+  // face: an emoji from disposition STAGES; label feeds the aria description.
+  setMood(face, label = '') {
+    if (!this._moodEl || this._moodEl.textContent === face) return;
+    this._moodEl.textContent = face;
+    this._moodEl.setAttribute('aria-label', label ? `Patient mood: ${label.toLowerCase()}` : 'Patient mood');
+    this._moodEl.classList.remove('mood-pop');
+    // Restart the pop animation on every change.
+    void this._moodEl.offsetWidth;
+    this._moodEl.classList.add('mood-pop');
+  }
+
   setSurfaceProgress(fraction, winFraction = 1) {
     const normalized = Math.min(1, winFraction > 0 ? fraction / winFraction : fraction);
     if (normalized === this._surfaceClean) return;

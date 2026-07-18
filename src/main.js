@@ -11,9 +11,14 @@ import { Effects } from './effects.js';
 import { WaterJet } from './waterJet.js';
 import { UI } from './ui.js';
 import { buildOutdoorScene } from './scenes.js';
+import { GlobSystem } from './globSystem.js';
 import { subjectForWave } from './subjects/manifest.js';
 import { loadSubject, disposeSubject, WORLD_SCALE } from './subjects/subjectLoader.js';
-import { initAudio, setSprayActive, playCleanFanfare, startPowerJetMusic, stopPowerJetMusic, playUpgradeChime } from './audio.js';
+import { brushWorldRadius } from './subjectGrime.js';
+import { createEyeKit } from './eyeKit.js';
+import { Disposition, STAGES } from './disposition.js';
+import { createReleaseMoment } from './releaseMoments.js';
+import { initAudio, setSprayActive, playImpact, playComboTierUp, playMoodStinger, playCleanFanfare, startPowerJetMusic, stopPowerJetMusic, playUpgradeChime } from './audio.js';
 import {
   NOZZLE_TIERS,
   NOZZLE_SHAPES,
@@ -194,18 +199,23 @@ scene.add(rim);
 const clock = new THREE.Clock();
 const sceneRig = buildOutdoorScene(scene);
 
-// stationGroup carries placement + bob/roll; spinGroup carries the player's
-// turntable yaw/pitch. Disposition motion (Phase 3) composes onto spinGroup
-// AFTER the turntable each frame.
+// Transform chain: stationGroup (placement + bob/roll) → spinGroup (player
+// turntable) → moodGroup (disposition posture/shiver/bounce, owned by
+// disposition.js) → subject root. Mood motion composes after the turntable
+// and never fights player input.
 const stationGroup = new THREE.Group();
 const spinGroup = new THREE.Group();
+const moodGroup = new THREE.Group();
 stationGroup.add(spinGroup);
+spinGroup.add(moodGroup);
 scene.add(stationGroup);
 
 const spray = new Spray(scene, camera);
 const effects = new Effects(scene, camera);
 const jet = new WaterJet(scene, camera);
+const globs = new GlobSystem();
 const impactDirection = new THREE.Vector3(0, 0, -1);
+const GLOB_HIT_INTERVAL = 0.09; // ~11 hits/sec, same cadence as the old spray
 
 // ── Performance progression + campaign state ─────────────────────────────────
 let progress = loadProgress();
@@ -232,12 +242,14 @@ function currentImpactPressure() {
   return basePressure * (ui.powerActive ? POWER_SURGE_IMPACT_MULTIPLIER : 1);
 }
 
+let currentComposed = composeTierShape(currentTier, currentShape);
+
 function applyComposed() {
-  const composed = composeTierShape(currentTier, currentShape);
-  spray.setTier(composed);
-  jet.setTier(composed);
+  currentComposed = composeTierShape(currentTier, currentShape);
+  spray.setTier(currentComposed);
+  jet.setTier(currentComposed);
   subject?.grime.setStampParams(
-    composed,
+    currentComposed,
     ui.powerActive,
     currentEntry.difficulty.grimeResistance,
   );
@@ -274,6 +286,13 @@ let currentWavePar = null;
 let gameReady = false;
 let completionReveal = null;
 let worldTime = 0;
+let globHitCooldown = 0;
+let eyeKit = null;
+let disposition = null;
+let activeRelease = null;
+let pendingReveal = null;
+let lastSprayContact = false;
+const lastSprayPoint = new THREE.Vector3();
 
 function showCompletionReveal(reveal) {
   ui.showCleanMessage(
@@ -298,12 +317,42 @@ function applyStationFraming(entry) {
   turntablePitch = 0;
 }
 
+function handleStageChange(next) {
+  ui.setMood(next.face, next.label);
+  if (!gameReady || respawnPending) return;
+  if (disposition && audioReady) playMoodStinger(disposition.stageIndex);
+  // Stage-up micro-moment: a breath of slow motion sells the mood shift.
+  slowMoTimer = Math.max(slowMoTimer, 0.14);
+  timescale = SLOW_MO_SCALE;
+}
+
 async function mountSubject(entry) {
   const next = await loadSubject(entry);
   if (subject) disposeSubject(subject);
   subject = next;
-  spinGroup.add(subject.root);
+  moodGroup.add(subject.root);
+  moodGroup.position.set(0, 0, 0);
+  moodGroup.rotation.set(0, 0, 0);
+  moodGroup.scale.setScalar(1);
   spray.setSubject(subject.body);
+  globs.setSubject(subject.body, entry);
+
+  activeRelease = null;
+  pendingReveal = null;
+  eyeKit = null;
+  if (entry.disposition?.eyes) {
+    eyeKit = createEyeKit(entry.disposition.eyes);
+    subject.root.add(eyeKit.group);
+  }
+  disposition = new Disposition({
+    archetype: entry.disposition?.archetype
+      ?? (entry.archetype === 'object' ? 'object' : 'animal'),
+    moodGroup,
+    eyeKit,
+    onStageChange: handleStageChange,
+  });
+  ui.setMood(STAGES[0].face, STAGES[0].label);
+
   applyStationFraming(entry);
   applyComposed();
   if (debugPaint) attachDebugMask(subject);
@@ -312,13 +361,14 @@ async function mountSubject(entry) {
 }
 
 function startPatient() {
+  const count = globs.spawn(waveNumber);
   currentWavePar = computeParForWave(
     waveNumber,
-    0, // tar globs arrive in Phase 2; par falls back to playableArea
+    count,
     currentEntry.difficulty,
     composeTierShape(currentTier, currentShape),
   );
-  ui.startWave(waveNumber, 0, {
+  ui.startWave(waveNumber, count, {
     levelName: currentEntry.displayName.toUpperCase(),
     zoneLabel: `${currentEntry.speciesLabel} · ${currentEntry.stage === 'outdoor' ? 'FIELD JOB' : 'RESCUE STATION'}`,
   });
@@ -565,7 +615,26 @@ if (import.meta.env.DEV) {
       incomingDirection: impactDirection.toArray(),
       brushRadius: spray.brushRadius,
     },
-    targets: [], // tar globs arrive in Phase 2
+    targets: globs.objects.map((mesh) => {
+      const worldPos = new THREE.Vector3();
+      mesh.getWorldPosition(worldPos);
+      const ndc = worldPos.clone().project(camera);
+      return {
+        id: mesh.uuid,
+        isArmored: !!mesh.userData.isArmored,
+        isGold: !!mesh.userData.isGold,
+        isCluster: !!mesh.userData.isCluster,
+        sizeClass: mesh.userData.sizeClass,
+        hp: globs.hitPointsFor(mesh),
+        maxHp: mesh.userData.maxHp || 1,
+        worldPosition: worldPos.toArray(),
+        screen: {
+          x: (ndc.x + 1) * 0.5 * window.innerWidth,
+          y: (1 - ndc.y) * 0.5 * window.innerHeight,
+          visible: Math.abs(ndc.x) <= 1 && Math.abs(ndc.y) <= 1 && ndc.z >= -1 && ndc.z <= 1,
+        },
+      };
+    }),
     effects: {
       activeBlasts: effects.blasts.length,
       activeDroplets: effects._droplets.length,
@@ -602,6 +671,8 @@ if (import.meta.env.DEV) {
         })),
       },
       turntable: { yaw: turntableYaw, pitch: turntablePitch },
+      disposition: disposition?.debugInfo() ?? null,
+      releasePlaying: !!activeRelease,
     } : null,
     progression: {
       pressureRating: progress.pressureRating,
@@ -662,6 +733,19 @@ function animate() {
     stationGroup.position.y = (-s.waterline + Math.sin(worldTime * 0.6) * (s.bobAmplitude ?? 0)) * WORLD_SCALE;
     stationGroup.rotation.z = Math.sin(worldTime * 0.5 + 1.3) * 0.015;
     subject.oil.oilTime.value = worldTime;
+    // Mood posture/shiver/eye motion, using LAST frame's spray contact (this
+    // frame's raycast hasn't run yet — one frame of lag is imperceptible and
+    // keeps the transform → raycast → stamp order intact).
+    disposition?.update(rawDelta, {
+      sprayContact: lastSprayContact,
+      sprayWorldPoint: lastSprayContact ? lastSprayPoint : null,
+    });
+    // The release moment owns the mood group's bounce while it plays.
+    if (activeRelease && activeRelease.update(rawDelta)) {
+      activeRelease = null;
+      completionReveal = { ...pendingReveal, delay: 0.25 };
+      pendingReveal = null;
+    }
     stationGroup.updateMatrixWorld(true);
   }
 
@@ -681,6 +765,85 @@ function animate() {
   const incomingDirection = jet.getFlowDirection(spray.cursorPos, impactDirection);
   const impactPressure = currentImpactPressure();
   const hasSurfaceImpact = spray.active && !!hit && !respawnPending;
+  lastSprayContact = hasSurfaceImpact;
+  if (hit) lastSprayPoint.copy(hit.point);
+
+  if (!respawnPending && subject) ui.syncTargets(globs.objects.length);
+
+  // ── Tar glob hits: everything inside the brush footprint, on the old spray
+  // cadence. Scoring/combo/Surge mechanics are byte-for-byte the debris loop.
+  globHitCooldown = Math.max(0, globHitCooldown - delta);
+  let globHits = [];
+  if (hasSurfaceImpact && globHitCooldown <= 0) {
+    globHits = globs.collectHits(hit.point, brushWorldRadius(currentComposed), incomingDirection);
+    if (globHits.length > 0) globHitCooldown = GLOB_HIT_INTERVAL;
+  }
+  const prevMultiplier = ui.multiplier;
+  let frameShakeSq = 0;
+  for (const mesh of globHits) {
+    const result = globs.hit(mesh, {
+      forceDestroy: ui.powerActive,
+      incomingDirection,
+      impactPoint: hit.point,
+      pressure: impactPressure,
+      armorDamage: currentComposed.armorDamage,
+    });
+    if (!result || result.type === 'damaged') {
+      // Hardened crust — cling feedback is authored in GlobSystem.update().
+      playImpact('small');
+      const resistedShake = Math.min(0.025, 0.008 * (result?.feedbackStrength || impactPressure));
+      frameShakeSq += resistedShake * resistedShake;
+      continue;
+    }
+
+    globs.refreshWorldNormal(mesh); // blast reflects off the live surface normal
+
+    if (result.type === 'split') {
+      // Oil pocket bursts; the droplet children stay on the subject.
+      const multiplier = ui.hit();
+      const powerAdjustedPoints = mesh.userData.points * (ui.powerActive ? 2 : 1);
+      const shakeAdd = effects.blast(mesh, powerAdjustedPoints, multiplier, {
+        pressure: impactPressure,
+        incomingDirection,
+      });
+      globs.remove(mesh);
+      ui.addPoints(powerAdjustedPoints, multiplier);
+      ui.clearPip();
+      playImpact('large');
+      frameShakeSq += shakeAdd * shakeAdd;
+      continue;
+    }
+
+    // Normal destroy
+    const basePoints = mesh.userData.points;
+    const multiplier = ui.hit();
+    if (multiplier > prevMultiplier && multiplier > 1) playComboTierUp(multiplier);
+
+    const powerAdjustedPoints = basePoints * (ui.powerActive ? 2 : 1);
+    const shakeAdd = effects.blast(mesh, powerAdjustedPoints, multiplier, {
+      pressure: impactPressure,
+      incomingDirection,
+    });
+    globs.remove(mesh);
+    ui.addPoints(powerAdjustedPoints, multiplier);
+    ui.clearPip();
+    playImpact(mesh.userData.sizeClass);
+    frameShakeSq += shakeAdd * shakeAdd;
+
+    if (mesh.userData.sizeClass === 'large' || mesh.userData.isGold) {
+      caTimer = 0.1;
+    }
+  }
+
+  // Wide nozzles can remove several globs in one pulse. Root-sum-square keeps
+  // that burst weighty without pinning camera shake to its safety cap.
+  if (frameShakeSq > 0) {
+    shakeAmt = Math.min(0.14, Math.hypot(shakeAmt, Math.sqrt(frameShakeSq)));
+  }
+
+  // Bursting pockets adds targets during the hit loop. Reconcile once more so
+  // the bonus counter never flashes clear early.
+  if (globHits.length > 0 && !respawnPending) ui.syncTargets(globs.objects.length);
 
   // Win condition: the subject reads as clean overall AND in its worst body
   // zone, so a wide nozzle cannot skip a whole flank.
@@ -693,7 +856,10 @@ function animate() {
     cleanStatus.global / completionTarget,
     sectorTarget > 0 ? cleanStatus.minSector / sectorTarget : 1,
   );
-  if (!respawnPending && subject) ui.setSurfaceProgress(displayedClearance, 1);
+  if (!respawnPending && subject) {
+    ui.setSurfaceProgress(displayedClearance, 1);
+    disposition?.setCleanFraction(cleanStatus.global);
+  }
   const surfaceComplete = subject && gameReady
     && cleanStatus.global >= completionTarget
     && (sectorTarget <= 0 || cleanStatus.minSector >= sectorTarget);
@@ -752,7 +918,15 @@ function animate() {
       recordEvent,
     };
     subject.grime.complete();
-    if (prefersReducedMotion) {
+    // The release moment IS the payoff — play it out before the results modal
+    // (reduced motion skips straight to the reveal).
+    const release = !prefersReducedMotion && currentEntry.release
+      ? createReleaseMoment(currentEntry.release, { subject, moodGroup, effects, eyeKit })
+      : null;
+    if (release) {
+      activeRelease = release;
+      pendingReveal = reveal;
+    } else if (prefersReducedMotion) {
       showCompletionReveal(reveal);
     } else {
       completionReveal = reveal;
@@ -781,10 +955,12 @@ function animate() {
     impactPressure,
     rawDelta,
   );
-  if (hasSurfaceImpact) {
+  // Tar shields the surface: only direct body hits paint the clean mask.
+  if (hasSurfaceImpact && hit.isBody) {
     subject.grime.stampUV(hit.uv, hit.faceIndex, delta);
   }
 
+  globs.update(delta);
   effects.update(delta);
   jet.update(delta, spray.active && !respawnPending, spray.cursorPos);
 
