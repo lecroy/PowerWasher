@@ -255,7 +255,11 @@ export function computeStars({
 }) {
   const peak = Math.max(peakMultiplier, maxCombo || 1);
   const time = clamp(parTime / Math.max(0.1, elapsed), 0, 1.25);
-  const bonus = clamp(bonusTargetsRemoved / Math.max(1, initialTargetCount), 0, 1);
+  // A job with no bonus targets satisfies the bonus component vacuously —
+  // otherwise 3 stars would be mathematically unreachable on such jobs.
+  const bonus = initialTargetCount > 0
+    ? clamp(bonusTargetsRemoved / initialTargetCount, 0, 1)
+    : 1;
   const chain = clamp(peak / 8, 0, 1);
   const performance = 0.7 * time + 0.2 * bonus + 0.1 * chain;
   const stars = performance >= 1.03 ? 3 : performance >= 0.82 ? 2 : 1;

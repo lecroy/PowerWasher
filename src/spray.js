@@ -1,30 +1,12 @@
+// Pointer → subject targeting. Raycasts the actual subject mesh (the old
+// version intersected a hardcoded math plane) and reports the hit point, UV,
+// face index, and world normal — everything the grime stamp, water jet, and
+// impact effects need. The aim cursor is a circular brush decal that hugs the
+// surface at the hit normal.
 import * as THREE from 'three';
+import { brushWorldRadius } from './subjectGrime.js';
 
-const HIT_INTERVAL = 0.09; // ~11 hits/sec
-
-// Default (tier-0) hit area: oriented lens matching the nozzle sliver.
-// Long axis = surface X = world (1,0,0); short axis = surface Y.
-// Overridden per-tier via Spray.setTier() — see progression.js.
-const DEFAULT_HIT_HALF_L = 0.85; // world units — half-length along horizontal axis
-const DEFAULT_HIT_HALF_H = 0.12; // world units — half-height (narrow sliver)
-
-const SURFACE_NORMAL = new THREE.Vector3(0, Math.sin(0.35), Math.cos(0.35));
-// Surface local-Y in world space (surface X-rotation tilts this axis):
-const SURFACE_TY = new THREE.Vector3(0, Math.cos(0.35), -Math.sin(0.35));
-const SURFACE_PLANE = new THREE.Plane().setFromNormalAndCoplanarPoint(
-  SURFACE_NORMAL,
-  new THREE.Vector3(0, 0, 0)
-);
-
-// Nozzle lens: filled lens / eye shape — pointed at both ends along X.
-// halfL = half-length, halfW = half-height at the widest point.
-function makeLensGeo(halfL, halfW) {
-  const shape = new THREE.Shape();
-  shape.moveTo(-halfL, 0);
-  shape.quadraticCurveTo(0,  halfW * 2,  halfL, 0);
-  shape.quadraticCurveTo(0, -halfW * 2, -halfL, 0);
-  return new THREE.ShapeGeometry(shape, 24);
-}
+const CURSOR_LIFT = 0.05; // world units off the surface, avoids z-fighting
 
 export class Spray {
   constructor(scene, camera) {
@@ -33,21 +15,20 @@ export class Spray {
     this.raycaster = new THREE.Raycaster();
     this.ndc = new THREE.Vector2(0, 0);
     this.active = false;
-    this.cooldown = 0;
-    this._planeHit = new THREE.Vector3();
-    this.cursorPos = new THREE.Vector3(); // exposed for waterJet
+    this.cursorPos = new THREE.Vector3(); // exposed for waterJet targeting
     this.hasSurfaceHit = false;
+    this.hitNormal = new THREE.Vector3(0, 0, 1);
 
-    // Tiered hit-lens dimensions, defaulted to tier-0. Updated via setTier().
-    this._hitHalfL = DEFAULT_HIT_HALF_L;
-    this._hitHalfH = DEFAULT_HIT_HALF_H;
-    this._tierScaleL = 1.0; // cursor decal scale factor from current tier
-    this._tierScaleH = 1.0;
-    this._cursorPulse = 1.0; // press/release pulse animation state
+    this._subject = null;
+    this._brushRadius = brushWorldRadius(null);
+    this._cursorPulse = 1.0;
+    this._normalMatrix = new THREE.Matrix3();
+    this._quat = new THREE.Quaternion();
+    this._zAxis = new THREE.Vector3(0, 0, 1);
 
-    // Outer lens — wide halo, low opacity
-    const outerGeo = makeLensGeo(0.32, 0.042);
-    const lensMat = new THREE.MeshStandardMaterial({
+    // Brush cursor: outer ring at the brush radius + bright inner dot.
+    const ringGeo = new THREE.RingGeometry(0.82, 1.0, 40);
+    const ringMat = new THREE.MeshStandardMaterial({
       color: 0x2299ee,
       emissive: 0x2266cc,
       emissiveIntensity: 1.5,
@@ -56,64 +37,92 @@ export class Spray {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.cursor = new THREE.Mesh(outerGeo, lensMat);
+    this.cursor = new THREE.Mesh(ringGeo, ringMat);
     this.cursor.renderOrder = 10;
     scene.add(this.cursor);
 
-    // Inner lens — tighter, brighter core
-    const innerGeo = makeLensGeo(0.18, 0.022);
-    const innerMat = lensMat.clone();
-    innerMat.emissive = new THREE.Color(0x3388ee);
-    innerMat.emissiveIntensity = 2.2;
-    innerMat.opacity = 0.85;
-    this.innerRing = new THREE.Mesh(innerGeo, innerMat);
+    const dotGeo = new THREE.CircleGeometry(0.22, 24);
+    const dotMat = ringMat.clone();
+    dotMat.emissive = new THREE.Color(0x3388ee);
+    dotMat.emissiveIntensity = 2.2;
+    dotMat.opacity = 0.85;
+    this.innerRing = new THREE.Mesh(dotGeo, dotMat);
     this.innerRing.renderOrder = 11;
     scene.add(this.innerRing);
   }
 
-  // tier: current NOZZLE_TIERS entry (see progression.js)
-  setTier(tier) {
-    this._hitHalfL = tier.hitHalfL;
-    this._hitHalfH = tier.hitHalfH;
-    // Cursor decal scale factor so the widened hit-lens reads on screen;
-    // applied on top of the press/release pulse animation in update().
-    this._tierScaleL = tier.hitHalfL / DEFAULT_HIT_HALF_L;
-    this._tierScaleH = tier.hitHalfH / DEFAULT_HIT_HALF_H;
+  // mesh: the subject's paintable "body" mesh.
+  setSubject(mesh) {
+    this._subject = mesh;
+    this.hasSurfaceHit = false;
+    this.cursor.visible = false;
+    this.innerRing.visible = false;
+  }
+
+  // composed: composeTierShape() result — wider nozzles get a wider brush.
+  setTier(composed) {
+    this._brushRadius = brushWorldRadius(composed);
   }
 
   setMouse(x, y) {
     this.ndc.set(
       (x / window.innerWidth) * 2 - 1,
-      -(y / window.innerHeight) * 2 + 1
+      -(y / window.innerHeight) * 2 + 1,
     );
   }
 
   setActive(active) {
     this.active = active;
-    if (!active) this.cooldown = 0;
   }
 
-  update(delta, dirtSystem) {
-    this.raycaster.setFromCamera(this.ndc, this.camera);
+  get brushRadius() {
+    return this._brushRadius;
+  }
 
-    const hitPlane = this.raycaster.ray.intersectPlane(SURFACE_PLANE, this._planeHit);
-    this.hasSurfaceHit = !!hitPlane;
-    if (hitPlane) {
-      const surfacePos = this._planeHit.clone().addScaledVector(SURFACE_NORMAL, 0.06);
-      this.cursor.position.copy(surfacePos);
-      this.cursor.rotation.x = -0.35;
-      this.innerRing.position.copy(surfacePos);
-      this.innerRing.rotation.x = -0.35;
+  // Returns the surface hit for this frame, or null. Call after all subject
+  // transforms have been applied and updateMatrixWorld() has run, so the
+  // stamp lands exactly where the cursor shows.
+  update(delta) {
+    let hit = null;
+    if (this._subject) {
+      this.raycaster.setFromCamera(this.ndc, this.camera);
+      const intersections = this.raycaster.intersectObject(this._subject, false);
+      const first = intersections[0];
+      if (first && first.uv && first.face) {
+        this._normalMatrix.getNormalMatrix(this._subject.matrixWorld);
+        this.hitNormal.copy(first.face.normal).applyMatrix3(this._normalMatrix).normalize();
+        hit = {
+          point: first.point,
+          uv: first.uv,
+          faceIndex: first.faceIndex,
+          normal: this.hitNormal,
+        };
+      }
+    }
+
+    this.hasSurfaceHit = !!hit;
+    if (!hit) {
+      // Keep a jet target on the aim ray even when the stream misses the
+      // subject — water still has to shoot somewhere.
+      this.raycaster.setFromCamera(this.ndc, this.camera);
+      this.cursorPos.copy(this.raycaster.ray.origin)
+        .addScaledVector(this.raycaster.ray.direction, 22);
+    }
+    if (hit) {
+      this.cursorPos.copy(hit.point);
+      this.cursor.position.copy(hit.point).addScaledVector(hit.normal, CURSOR_LIFT);
+      this.innerRing.position.copy(this.cursor.position);
+      this._quat.setFromUnitVectors(this._zAxis, hit.normal);
+      this.cursor.quaternion.copy(this._quat);
+      this.innerRing.quaternion.copy(this._quat);
       this.cursor.visible = true;
       this.innerRing.visible = true;
-      this.cursorPos.copy(this._planeHit);
     } else {
       this.cursor.visible = false;
       this.innerRing.visible = false;
     }
 
     if (this.active) {
-      // Snap scale on press, ease to steady
       const target = 1.15;
       this._cursorPulse += (target - this._cursorPulse) * 0.25;
       this.cursor.material.opacity = 0.85;
@@ -127,32 +136,10 @@ export class Spray {
       this.innerRing.material.opacity = 0.55;
       this.innerRing.material.emissiveIntensity = 1.2;
     }
-    // Tier scale (nozzle width) composes with the press/release pulse.
-    this.cursor.scale.set(this._cursorPulse * this._tierScaleL, this._cursorPulse * this._tierScaleH, 1);
-    this.innerRing.scale.set(this._cursorPulse * this._tierScaleL, this._cursorPulse * this._tierScaleH, 1);
+    const scale = this._cursorPulse * this._brushRadius;
+    this.cursor.scale.setScalar(scale);
+    this.innerRing.scale.setScalar(scale);
 
-    this.cooldown = Math.max(0, this.cooldown - delta);
-    if (!this.active || this.cooldown > 0) return [];
-
-    // Area hit: collect all dirt whose centre falls within the lens shape.
-    // Project world-space delta onto surface X and Y, then test the lens equation:
-    //   |dY| ≤ hitHalfH × (1 − (dX / hitHalfL)²)
-    const hits = [];
-    if (!hitPlane) return hits;
-
-    for (const obj of dirtSystem.objects) {
-      const worldPos = new THREE.Vector3();
-      obj.getWorldPosition(worldPos);
-      const d = worldPos.clone().sub(this._planeHit);
-      const dX = d.x;                 // surface X = world (1,0,0)
-      const dY = d.dot(SURFACE_TY);   // surface Y = tilted axis
-      const nx = dX / this._hitHalfL;
-      if (Math.abs(nx) > 1.0) continue;
-      if (Math.abs(dY) <= this._hitHalfH * (1.0 - nx * nx)) hits.push(obj);
-    }
-
-    if (hits.length === 0) return hits;
-    this.cooldown = HIT_INTERVAL;
-    return hits;
+    return hit;
   }
 }

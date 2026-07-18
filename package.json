@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test tests/endless.test.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "validate:assets": "node tools/validate-glb.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

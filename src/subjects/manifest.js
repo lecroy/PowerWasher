@@ -1,0 +1,47 @@
+// Subject registry: every cleanable patient/job in the game. The successor to
+// levels.js's generator — one entry per subject, matching docs/SUBJECT_SPEC.md.
+//
+// Kept importable from plain Node (tools/validate-glb.mjs reads archetype and
+// targetDims from here): all Vite-specific `?url` imports stay inside the lazy
+// `glb()` thunks, never at module top level.
+
+export const SUBJECTS = [
+  {
+    id: 'buoy',
+    displayName: 'Old Red',
+    speciesLabel: 'CHANNEL BUOY',
+    archetype: 'object',
+    stage: 'outdoor',
+    glb: () => import('../../assets/models/subjects/buoy/buoy.glb?url').then((m) => m.default),
+    targetDims: [0.7, 1.4, 0.7], // meters (validator + load-time normalization)
+    paint: { maskSize: 1024 },
+    zones: null, // 8-octant fallback keeps the anti-cheese minimum without authoring
+    difficulty: {
+      // Fed to the unchanged win machine + computeParForWave/computeStars.
+      completionTarget: 0.95,
+      sectorTarget: 0.82,
+      grimeResistance: 1.0,
+      recommendedPressureRank: 0,
+      playableArea: 2600, // legacy par units — tuned for a ~2 minute tutorial job
+      topologyComplexity: 1,
+    },
+    // Meters + camera framing; the loader scales everything to world units.
+    station: {
+      waterline: 0.22,       // how deep the skirt sits below the water plane
+      bobAmplitude: 0.035,
+      cameraDistance: 3.4,
+      cameraHeight: 1.35,
+      lookAtHeight: 0.72,
+      startYaw: 0.4,
+    },
+    release: { type: 'bobSparkle' },
+  },
+];
+
+export function subjectForWave(wave) {
+  return SUBJECTS[(Math.max(1, wave) - 1) % SUBJECTS.length];
+}
+
+export function subjectById(id) {
+  return SUBJECTS.find((s) => s.id === id) ?? null;
+}
