@@ -1,0 +1,39 @@
+{
+  "task_id": "31eb69e7-338a-4553-bfbb-d0018ff6f924",
+  "type": "text_to_model",
+  "status": "success",
+  "input": {
+    "prompt": "game-ready pressure washer wand lance, stylized cute low-poly, long cylindrical metal barrel with chunky ribbed nozzle tip at the front, rubber grip handle with trigger guard at the back, gunmetal grey and teal with small orange accent details, clean industrial utility tool, single held tool only, horizontal side profile, centered, no hands, no person, no hose, no text",
+    "negative_prompt": "hands, person, arms, hose, cable, gun, weapon, text, logo, stand, base, ground",
+    "model_version": "v3.1-20260211",
+    "texture": true,
+    "pbr": true,
+    "texture_quality": "detailed",
+    "texture_alignment": "geometry",
+    "export_uv": true,
+    "face_limit": 8000,
+    "geometry_quality": "standard"
+  },
+  "output": {
+    "pbr_model": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/31eb69e7-338a-4553-bfbb-d0018ff6f924/tripo_pbr_model_31eb69e7-338a-4553-bfbb-d0018ff6f924.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvMzFlYjY5ZTctMzM4YS00NTUzLWJmYmItZDAwMThmZjZmOTI0L3RyaXBvX3Bicl9tb2RlbF8zMWViNjllNy0zMzhhLTQ1NTMtYmZiYi1kMDAxOGZmNmY5MjQuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NDE5MjAwfX19XX0_&Signature=K0kUgHTPEuAO7Hx5L0sYvUtRx6Y1bgeZ3zjgYUWxnGx87NWXh1gkELnUQG3XwtA9e3iCNyj1NJwqS7GvDeXTs7ZaKDTgS-LzAMYwMkkRodHUZmeI2l3ioG6q-5CTqlno~GMJfhdMWF~1sbWUhW18fWGz8mCsHIhyKcd8S6UIXhZTl3RTlyF9GNPHqB9dELavFt8fIWfoAZblLI0KS~EzcYO0mJ2EHYLfac~ut55qTqZT0D-wMfkmY1tTkrAWLdUlfuP5ctMXUhVMp1maPK1JEcrVeryFxdK8x3uuXWduM1fxvFkBEajhDucix0VGYbTgg1df8uSfVKqHMXizoo~RNA__",
+    "generated_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/31eb69e7-338a-4553-bfbb-d0018ff6f924/text2image_31eb69e7-338a-4553-bfbb-d0018ff6f924.jpeg?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvMzFlYjY5ZTctMzM4YS00NTUzLWJmYmItZDAwMThmZjZmOTI0L3RleHQyaW1hZ2VfMzFlYjY5ZTctMzM4YS00NTUzLWJmYmItZDAwMThmZjZmOTI0LmpwZWciLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=KmYXKgkKbM0u-2uds6bmCK~cwAgjBDVA9knaYFIVGnPq3JaaCCYE~x0uf4ex6rHocvSt853k96wd3k0gqFqeqkwblRtj-avrdFhNW--ZVsMQ4lwg5Bxq~5CfyosOuGizBXQhGXQjY1NvixoajoQSnXq0iGicq6tSRViy-uDRWj7nfNZY1~ZlLCfPUr6lbNg2Icop9OOBr7UDZMRFgHOj~u4ilY5OvmgEt2yELLOw3eLKuFkFeIckFVPx0DFml1-hooCiAAr3NF5~pzyqBtczQXlKrZ8jt93ZB~HNBblQwF827~CcFCDtEy5xPVCHPK6BpHdTGrdMCGy5XHFcmLeAgg__",
+    "rendered_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/31eb69e7-338a-4553-bfbb-d0018ff6f924/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvMzFlYjY5ZTctMzM4YS00NTUzLWJmYmItZDAwMThmZjZmOTI0L2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=Z1zjCDx3ms4UUqwHSpER77maeoCIifrQZHAHnkBBY6AdkbJuEnRzfjSOXvhtOFrCsmzQgLubTob34kNLcZv12Isp5I2NuptqwX3isi-auVLz~E2~IT7tAYHmZSvsPTMyknz3suUZSCEXyggp02sdopJ~iTiII4JQ-COuynX6eJOYAsOqDdbi-HLbBo47P5vMjFE0SVpGegA0nW6DehNrohiLBul8tHkAmToqm0DEBs34sY5adgdQ-N9ARBFaZzlibKh~d2BcDHuXpNX2sf5MGa2Lpu6U3sq8lKIgeHfK0WHtJzCupMv7h32sVUEcGaZV9Dou26j0MO50FWGEzA2DyA__"
+  },
+  "progress": 100,
+  "create_time": 1784409685,
+  "consumed_credit": 30,
+  "prompt": "game-ready pressure washer wand lance, stylized cute low-poly, long cylindrical metal barrel with chunky ribbed nozzle tip at the front, rubber grip handle with trigger guard at the back, gunmetal grey and teal with small orange accent details, clean industrial utility tool, single held tool only, horizontal side profile, centered, no hands, no person, no hose, no text",
+  "thumbnail": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/31eb69e7-338a-4553-bfbb-d0018ff6f924/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvMzFlYjY5ZTctMzM4YS00NTUzLWJmYmItZDAwMThmZjZmOTI0L2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=Z1zjCDx3ms4UUqwHSpER77maeoCIifrQZHAHnkBBY6AdkbJuEnRzfjSOXvhtOFrCsmzQgLubTob34kNLcZv12Isp5I2NuptqwX3isi-auVLz~E2~IT7tAYHmZSvsPTMyknz3suUZSCEXyggp02sdopJ~iTiII4JQ-COuynX6eJOYAsOqDdbi-HLbBo47P5vMjFE0SVpGegA0nW6DehNrohiLBul8tHkAmToqm0DEBs34sY5adgdQ-N9ARBFaZzlibKh~d2BcDHuXpNX2sf5MGa2Lpu6U3sq8lKIgeHfK0WHtJzCupMv7h32sVUEcGaZV9Dou26j0MO50FWGEzA2DyA__",
+  "queuing_num": -1,
+  "running_left_time": -1,
+  "result": {
+    "pbr_model": {
+      "type": "glb",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/31eb69e7-338a-4553-bfbb-d0018ff6f924/tripo_pbr_model_31eb69e7-338a-4553-bfbb-d0018ff6f924.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvMzFlYjY5ZTctMzM4YS00NTUzLWJmYmItZDAwMThmZjZmOTI0L3RyaXBvX3Bicl9tb2RlbF8zMWViNjllNy0zMzhhLTQ1NTMtYmZiYi1kMDAxOGZmNmY5MjQuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NDE5MjAwfX19XX0_&Signature=K0kUgHTPEuAO7Hx5L0sYvUtRx6Y1bgeZ3zjgYUWxnGx87NWXh1gkELnUQG3XwtA9e3iCNyj1NJwqS7GvDeXTs7ZaKDTgS-LzAMYwMkkRodHUZmeI2l3ioG6q-5CTqlno~GMJfhdMWF~1sbWUhW18fWGz8mCsHIhyKcd8S6UIXhZTl3RTlyF9GNPHqB9dELavFt8fIWfoAZblLI0KS~EzcYO0mJ2EHYLfac~ut55qTqZT0D-wMfkmY1tTkrAWLdUlfuP5ctMXUhVMp1maPK1JEcrVeryFxdK8x3uuXWduM1fxvFkBEajhDucix0VGYbTgg1df8uSfVKqHMXizoo~RNA__"
+    },
+    "rendered_image": {
+      "type": "webp",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/31eb69e7-338a-4553-bfbb-d0018ff6f924/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvMzFlYjY5ZTctMzM4YS00NTUzLWJmYmItZDAwMThmZjZmOTI0L2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=Z1zjCDx3ms4UUqwHSpER77maeoCIifrQZHAHnkBBY6AdkbJuEnRzfjSOXvhtOFrCsmzQgLubTob34kNLcZv12Isp5I2NuptqwX3isi-auVLz~E2~IT7tAYHmZSvsPTMyknz3suUZSCEXyggp02sdopJ~iTiII4JQ-COuynX6eJOYAsOqDdbi-HLbBo47P5vMjFE0SVpGegA0nW6DehNrohiLBul8tHkAmToqm0DEBs34sY5adgdQ-N9ARBFaZzlibKh~d2BcDHuXpNX2sf5MGa2Lpu6U3sq8lKIgeHfK0WHtJzCupMv7h32sVUEcGaZV9Dou26j0MO50FWGEzA2DyA__"
+    }
+  }
+}

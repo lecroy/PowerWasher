@@ -10,7 +10,7 @@ const CLEAN_BYTE = Math.ceil(0.52 * 255);
 
 // Dwell tuning transplanted from surface.js: stampFraction of full clean per
 // NOMINAL_PASS_TIME seconds at the brush center; Power Jet clears near-instantly.
-const NOMINAL_PASS_TIME = 0.15;
+const NOMINAL_PASS_TIME = 0.06; // playtest-tuned: a touch strips grime fast, dwell finishes it
 const POWER_JET_RATE = 255 / 0.02;
 
 // Completion resampling: every 4th eroded texel, recomputed at most this often.
@@ -199,8 +199,9 @@ export class SubjectGrime {
 
 // One shared definition of how a nozzle loadout maps to a world-space brush
 // radius, so the spray cursor and the paint stamp can never disagree.
-// hitHalfL is in legacy lens units (0.85 at tier 0); 0.4 world units per lens
-// unit puts the tier-0 brush at ~0.34 world units on a 5.6-unit-tall subject.
+// hitHalfL is in legacy lens units (0.85 at tier 0); 0.52 world units per lens
+// unit puts the tier-0 brush at ~0.44 world units on a 5.6-unit-tall subject
+// (widened from 0.4 after playtest — the starter spray felt too surgical).
 export function brushWorldRadius(composed) {
-  return (composed?.hitHalfL || 0.85) * 0.4;
+  return (composed?.hitHalfL || 0.85) * 0.52;
 }

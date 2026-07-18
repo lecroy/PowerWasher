@@ -240,7 +240,7 @@ export function sniffImageDims(bytes) {
   return { format: 'unknown', width: 0, height: 0 };
 }
 
-function imageBytes(gltf, bin, imageIndex) {
+export function imageBytes(gltf, bin, imageIndex) {
   const image = gltf.images?.[imageIndex];
   if (!image) return null;
   if (image.bufferView !== undefined) {

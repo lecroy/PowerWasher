@@ -64,11 +64,34 @@ function zoneIdAt(zones, x, y, z) {
  * @param {number} [opts.size=1024]      mask resolution
  * @param {Array|null} [opts.zones]      [{ name, box: [[x,y,z],[x,y,z]], gatedUntil? }]
  *                                       in subject space; null → 8-octant fallback
+ * @param {number} [opts.minY=-Infinity] texels whose surface point sits below
+ *        this height are excluded from the completion denominator AND the
+ *        zone map — the spray can never reach a submerged hull or the
+ *        underside pressed against the table, so counting those texels makes
+ *        the job uncompletable.
+ * @param {Iterable<number>|null} [opts.excludeTriangles] triangle indices the
+ *        spray can never hit (tools/bake-reachability.mjs) — under folded
+ *        wings, inside cavities, facing the table. Their texels leave the
+ *        completion denominator; painting them stays allowed.
  */
-export function bakeCoverage({ positions, uvs, indices, size = 1024, zones = null }) {
+export function bakeCoverage({ positions, uvs, indices, size = 1024, zones = null, minY = -Infinity, excludeTriangles = null }) {
   const raster = rasterizeUV({ uvs, positions, indices, size });
-  const eroded = erodeMask(raster.covered, size);
+  let eroded = erodeMask(raster.covered, size);
   const paintable = dilateMask(raster.covered, size, PAINT_BLEED_TEXELS);
+
+  if (minY > -Infinity) {
+    for (let i = 0; i < eroded.length; i++) {
+      if (eroded[i] && raster.texelPositions[i * 3 + 1] < minY) eroded[i] = 0;
+    }
+  }
+  if (excludeTriangles) {
+    const excluded = excludeTriangles instanceof Set ? excludeTriangles : new Set(excludeTriangles);
+    if (excluded.size > 0) {
+      for (let i = 0; i < eroded.length; i++) {
+        if (eroded[i] && excluded.has(raster.texelTri[i])) eroded[i] = 0;
+      }
+    }
+  }
 
   // Per-triangle texels-per-world-unit, indexed by faceIndex from the
   // raycaster — the brush radius compensation term.

@@ -96,9 +96,11 @@ export class WaterJet {
     this._mistPerFrame = 4;
     this._mistSpread = 0.08;
 
-    // Nozzle anchor: attach to camera so it moves with view
+    // Nozzle anchor: attach to camera so it moves with view. When a physical
+    // wand is present, setNozzleProvider() overrides this with the wand tip.
     this._nozzleOffset = new THREE.Vector3(0, -1.1, -1.8);
     this._nozzleWorld = new THREE.Vector3();
+    this._nozzleProvider = null;
 
     // Jet cylinder mesh
     const geo = new THREE.CylinderGeometry(0.04, 0.12, 1, 8, 6, true);
@@ -138,14 +140,25 @@ export class WaterJet {
     this._jetMat.uniforms.power.value = val;
   }
 
+  // fn(outVector3) -> outVector3 filled with the world-space nozzle position
+  // (the sprayer rig's wand tip).
+  setNozzleProvider(fn) {
+    this._nozzleProvider = fn;
+  }
+
+  _resolveNozzle() {
+    if (this._nozzleProvider) return this._nozzleProvider(this._nozzleWorld);
+    return this._nozzleWorld.copy(this._nozzleOffset)
+      .applyQuaternion(this.camera.quaternion)
+      .add(this.camera.position);
+  }
+
   // World-space direction of the rendered stream, from nozzle to impact.
   // Callers pass an output vector so held-spray feedback stays allocation-free.
   getFlowDirection(targetPos, out) {
-    this._nozzleWorld.copy(this._nozzleOffset)
-      .applyQuaternion(this.camera.quaternion)
-      .add(this.camera.position);
+    const nozzle = this._resolveNozzle();
     if (!targetPos) return out.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-    return out.copy(targetPos).sub(this._nozzleWorld).normalize();
+    return out.copy(targetPos).sub(nozzle).normalize();
   }
 
   // tier: current NOZZLE_TIERS entry (see progression.js)
@@ -165,10 +178,8 @@ export class WaterJet {
     this._jetMat.uniforms.time.value = this._time;
     this.active = sprayActive;
 
-    // Nozzle world position
-    const nozzle = this._nozzleWorld.copy(this._nozzleOffset)
-      .applyQuaternion(this.camera.quaternion)
-      .add(this.camera.position);
+    // Nozzle world position (wand tip when the sprayer rig is loaded)
+    const nozzle = this._resolveNozzle();
 
     if (this.active && targetPos) {
       const dir = targetPos.clone().sub(nozzle);

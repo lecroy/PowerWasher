@@ -9,6 +9,7 @@ import { VignetteShader } from 'three/examples/jsm/shaders/VignetteShader.js';
 import { Spray } from './spray.js';
 import { Effects } from './effects.js';
 import { WaterJet } from './waterJet.js';
+import { SprayerRig } from './sprayerRig.js';
 import { UI } from './ui.js';
 import { buildOutdoorScene, buildStationScene } from './scenes.js';
 import { GlobSystem } from './globSystem.js';
@@ -92,16 +93,19 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
 camera.position.set(0, 5, 14);
 camera.lookAt(0, 3, 0);
 const cameraBase = camera.position.clone();
+// Camera children (the sprayer wand) only render when the camera is in the graph.
+scene.add(camera);
 
 // ── Post-processing pipeline ──────────────────────────────────────────────────
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 
-// Threshold raised with the brighter palette so clean white paint no longer
-// blows out — bloom is for the lamp, sun, and sparkle, not the whole subject.
+// High threshold: bloom belongs to genuinely emissive things (the lamp, sun,
+// catchlights, sparkles) — never to lit white feathers, which sit just above
+// 0.9 under the key light and were washing out surface detail.
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.5, 0.4, 0.88
+  0.42, 0.35, 0.96
 );
 composer.addPass(bloomPass);
 
@@ -164,6 +168,10 @@ if (import.meta.env.DEV) {
       const mipFactor = texture.generateMipmaps === false ? 1 : 4 / 3;
       return total + width * height * channels * mipFactor;
     }, 0);
+    const environmentSurface = scene.getObjectByName('layer-play-water');
+    const environmentSurfaceBounds = environmentSurface
+      ? new THREE.Box3().setFromObject(environmentSurface)
+      : null;
     return {
       scene: {
         meshes,
@@ -184,6 +192,16 @@ if (import.meta.env.DEV) {
       composerPasses: composer.passes.length,
       lastFrame: devRenderFrameInfo ? { ...devRenderFrameInfo } : null,
       programs: renderer.info.programs?.length || 0,
+      environment: environmentSurface ? {
+        visible: environmentSurface.visible,
+        side: environmentSurface.material?.side,
+        position: environmentSurface.getWorldPosition(new THREE.Vector3()).toArray(),
+        bounds: {
+          min: environmentSurfaceBounds.min.toArray(),
+          max: environmentSurfaceBounds.max.toArray(),
+        },
+        camera: camera.position.toArray(),
+      } : null,
     };
   };
 }
@@ -227,6 +245,16 @@ const spray = new Spray(scene, camera);
 const effects = new Effects(scene, camera);
 const jet = new WaterJet(scene, camera);
 const globs = new GlobSystem();
+
+// The physical wand in frame; the jet's origin becomes its tip once loaded.
+const sprayer = new SprayerRig(camera);
+import('../assets/models/staging/wand/wand.glb?url')
+  .then((m) => sprayer.load(m.default))
+  .then(() => {
+    jet.setNozzleProvider((out) => sprayer.nozzleWorld(out));
+    sprayer.setTier(currentComposed);
+  })
+  .catch((err) => console.warn('sprayer wand unavailable:', err?.message));
 const impactDirection = new THREE.Vector3(0, 0, -1);
 const GLOB_HIT_INTERVAL = 0.09; // ~11 hits/sec, same cadence as the old spray
 
@@ -261,6 +289,7 @@ function applyComposed() {
   currentComposed = composeTierShape(currentTier, currentShape);
   spray.setTier(currentComposed);
   jet.setTier(currentComposed);
+  sprayer.setTier(currentComposed);
   subject?.grime.setStampParams(
     currentComposed,
     ui.powerActive,
@@ -305,11 +334,13 @@ let disposition = null;
 let activeRelease = null;
 let releaseElapsed = 0;
 let pendingReveal = null;
+let preloadedNext = null; // { wave, promise } — fetched+baked during the results modal
 let capturePolaroid = false;
 let polaroidData = null;
 let lastSprayContact = false;
 const lastSprayPoint = new THREE.Vector3();
 let lastHitDebug = null;
+let hasEverRotated = false;
 
 function showCompletionReveal(reveal) {
   ui.showCleanMessage(
@@ -364,8 +395,8 @@ function handleStageChange(next) {
   timescale = SLOW_MO_SCALE;
 }
 
-async function mountSubject(entry) {
-  const next = await loadSubject(entry);
+async function mountSubject(entry, preloaded = null) {
+  const next = preloaded ?? await loadSubject(entry);
   if (subject) disposeSubject(subject);
   subject = next;
   applyStage(entry.stage);
@@ -401,6 +432,7 @@ async function mountSubject(entry) {
 
 function startPatient() {
   const count = globs.spawn(waveNumber);
+  sceneRig?.setRecovery?.(0);
   currentWavePar = computeParForWave(
     waveNumber,
     count,
@@ -411,6 +443,7 @@ function startPatient() {
     levelName: currentEntry.displayName.toUpperCase(),
     zoneLabel: `${currentEntry.speciesLabel} · ${currentEntry.stage === 'outdoor' ? 'FIELD JOB' : 'RESCUE STATION'}`,
   });
+  ui.setRotateHint(!hasEverRotated);
   syncPressureProgress();
 }
 
@@ -428,6 +461,7 @@ if (progress.pendingResult?.completedLevel === waveNumber) {
   respawnPending = true;
   initialSubjectReady.then(() => {
     subject.grime.complete();
+    sceneRig?.setRecovery?.(1);
     ui.hideTitle();
     ui.endWaveState();
     ui.showCleanMessage(
@@ -459,7 +493,11 @@ async function advanceToNextPatient() {
   };
   saveProgress(progress);
   currentEntry = subjectForWave(waveNumber);
-  await mountSubject(currentEntry);
+  const preloaded = preloadedNext?.wave === waveNumber
+    ? await preloadedNext.promise
+    : null;
+  preloadedNext = null;
+  await mountSubject(currentEntry, preloaded);
   ui.hideCleanMessage();
   subject.grime.resetMask();
   effects.resetSurfaceImpact();
@@ -511,11 +549,14 @@ const ACTION_HUD_GAP_PX = 32;
 function actionScreenRect() {
   const occlusion = ui.actionOcclusion(ACTION_HUD_GAP_PX);
   const left = ACTION_SCREEN_MARGIN_PX;
-  const top = ACTION_SCREEN_MARGIN_PX;
   const right = Math.max(left + 1, window.innerWidth - ACTION_SCREEN_MARGIN_PX);
   const bottom = Math.max(
-    top + 1,
+    ACTION_SCREEN_MARGIN_PX + 1,
     Math.min(window.innerHeight - ACTION_SCREEN_MARGIN_PX, occlusion.safeBottom),
+  );
+  const top = Math.min(
+    bottom - 1,
+    Math.max(ACTION_SCREEN_MARGIN_PX, occlusion.safeTop || 0),
   );
   return { left, top, right, bottom, hud: occlusion.hud };
 }
@@ -589,10 +630,19 @@ window.addEventListener('pointermove', (e) => {
   setSprayAim(e.clientX, e.clientY);
 });
 
+const heldRotate = { left: false, right: false };
+function rotateKeyDir(key) {
+  if (key === 'q' || key === 'Q' || key === 'ArrowLeft') return 'left';
+  if (key === 'e' || key === 'E' || key === 'ArrowRight') return 'right';
+  return null;
+}
 window.addEventListener('keydown', (e) => {
-  if (respawnPending) return;
-  if (e.key === 'q' || e.key === 'Q' || e.key === 'ArrowLeft') rotVel.x -= 0.03;
-  if (e.key === 'e' || e.key === 'E' || e.key === 'ArrowRight') rotVel.x += 0.03;
+  const dir = rotateKeyDir(e.key);
+  if (dir) { heldRotate[dir] = true; e.preventDefault(); }
+});
+window.addEventListener('keyup', (e) => {
+  const dir = rotateKeyDir(e.key);
+  if (dir) heldRotate[dir] = false;
 });
 
 window.addEventListener('resize', () => {
@@ -785,11 +835,20 @@ function animate() {
 
   sceneRig?.update(worldTime);
 
-  // Turntable + station bob. Frame order matters: all subject transforms are
-  // final before the spray raycast so the stamp lands where the cursor shows.
-  turntableYaw += rotVel.x;
-  turntablePitch = THREE.MathUtils.clamp(turntablePitch + rotVel.y, -PITCH_LIMIT, PITCH_LIMIT);
-  rotVel.multiplyScalar(ROT_DECAY);
+  // Turntable + station bob. Held keys accelerate smoothly (no key-repeat
+  // stepping); decay is frame-rate independent. Frame order matters: all
+  // subject transforms are final before the spray raycast so the stamp lands
+  // where the cursor shows.
+  const frames = rawDelta * 60;
+  const keyDir = (heldRotate.right ? 1 : 0) - (heldRotate.left ? 1 : 0);
+  if (keyDir !== 0 && !respawnPending) rotVel.x += keyDir * 0.006 * frames;
+  turntableYaw += rotVel.x * frames;
+  turntablePitch = THREE.MathUtils.clamp(turntablePitch + rotVel.y * frames, -PITCH_LIMIT, PITCH_LIMIT);
+  rotVel.multiplyScalar(Math.pow(ROT_DECAY, frames));
+  if (!hasEverRotated && Math.abs(rotVel.x) + Math.abs(rotVel.y) > 0.004) {
+    hasEverRotated = true;
+    ui.setRotateHint(false);
+  }
   spinGroup.rotation.set(turntablePitch, turntableYaw, 0, 'YXZ');
   if (subject) {
     const s = subject.entry.station;
@@ -946,6 +1005,7 @@ function animate() {
   );
   if (!respawnPending && subject) {
     ui.setSurfaceProgress(displayedClearance, 1);
+    sceneRig?.setRecovery?.(displayedClearance);
     disposition?.setCleanFraction(cleanStatus.global);
   }
   const surfaceComplete = subject && gameReady
@@ -953,6 +1013,7 @@ function animate() {
     && (sectorTarget <= 0 || cleanStatus.minSector >= sectorTarget);
   if (surfaceComplete && !respawnPending) {
     respawnPending = true;
+    sceneRig?.setRecovery?.(1);
     rotVel.set(0, 0);
     spray.setActive(false);
     setSprayActive(false);
@@ -990,6 +1051,12 @@ function animate() {
     };
     saveProgress(progress);
     pendingPressureEvent = pressureEvent;
+    // Fetch + bake the next patient while the player reads the results, so
+    // NEXT PATIENT doesn't stall on GLB decode and coverage rasterization.
+    preloadedNext = {
+      wave: waveNumber + 1,
+      promise: loadSubject(subjectForWave(waveNumber + 1)).catch(() => null),
+    };
     ui.endWaveState();
     stopPowerJetMusic();
     jet.setPower(0);
@@ -1053,6 +1120,10 @@ function animate() {
   }
 
   globs.update(delta);
+  sprayer.update(rawDelta, {
+    aimWorld: spray.cursorPos,
+    spraying: spray.active && !respawnPending,
+  });
   effects.update(delta);
   jet.update(delta, spray.active && !respawnPending, spray.cursorPos);
 

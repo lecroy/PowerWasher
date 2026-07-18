@@ -200,6 +200,9 @@ export function rasterizeUV({ uvs, indices = null, positions = null, size = 512,
   const hitCount = new Uint8Array(size * size);
   const conflict = new Uint8Array(size * size);
   const texelPositions = positions ? new Float32Array(size * size * 3) : null;
+  // First-claimant triangle per texel — lets consumers exclude texels by
+  // triangle-level analysis (reachability, wing splits).
+  const texelTri = positions ? new Int32Array(size * size).fill(-1) : null;
   // Per-texel AABB of ALL claimant positions makes conflict detection
   // order-independent: any two claimants further than epsilon apart flag the
   // texel, no matter which triangle rasterized first.
@@ -252,6 +255,7 @@ export function rasterizeUV({ uvs, indices = null, positions = null, size = 512,
           const pz = b0 * positions[i0 * 3 + 2] + b1 * positions[i1 * 3 + 2] + b2 * positions[i2 * 3 + 2];
           const base = idx * 3;
           if (prevHits === 0) {
+            texelTri[idx] = t;
             texelPositions[base] = px;
             texelPositions[base + 1] = py;
             texelPositions[base + 2] = pz;
@@ -288,6 +292,7 @@ export function rasterizeUV({ uvs, indices = null, positions = null, size = 512,
     hitCount,
     conflict,
     texelPositions,
+    texelTri,
     coveredCount,
     multiCount,
     conflictCount,

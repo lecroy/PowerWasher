@@ -1,6 +1,12 @@
 import './ui.css';
 
 const ICONS = {
+  rescue: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2.5c2.7 3.3 5.7 6.6 5.7 10.1A5.7 5.7 0 0 1 6.3 12.6C6.3 9.1 9.3 5.8 12 2.5Z" />
+      <path d="M9.1 13.2c.5 1.6 1.5 2.4 3.2 2.5" />
+      <path d="m17.2 5.3 1.1 2.1 2.3.4-1.7 1.7.4 2.3-2.1-1.1-2.1 1.1.4-2.3-1.7-1.7 2.3-.4 1.1-2.1Z" />
+    </svg>`,
   pressure: `
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M13.2 2 6.8 12h5l-1 10L17.2 11h-5l1-9Z" />
@@ -26,6 +32,16 @@ const ICONS = {
       <path d="M5 12h13" />
       <path d="m14 7 5 5-5 5" />
     </svg>`,
+  welfare: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20.5 5.9c-2-2.1-5.2-1.8-7 .4L12 8.1l-1.8-1.8c-1.8-2.2-5-2.5-7-.4-2 2-1.9 5.4.2 7.3L12 21l8.6-7.8c2.1-1.9 2.2-5.3-.1-7.3Z" />
+      <path d="M6.2 12h3l1.2-2.2 2.1 4.4 1.2-2.2h4" />
+    </svg>`,
+  lock: `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="5" y="10" width="14" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+    </svg>`,
 };
 
 const COMBO_COLORS = [
@@ -41,6 +57,8 @@ const COMBO_COLORS = [
 ];
 
 const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+const MOOD_STAGES = ['DISTRESSED', 'WARY', 'TRUSTING', 'HAPPY', 'OVERJOYED'];
+const RATING_LABELS = ['RECOVERY COMPLETE', 'STRONG RESPONSE', 'HEROIC RESPONSE'];
 
 function element(tag, { id, className, text } = {}) {
   const node = document.createElement(tag);
@@ -103,6 +121,20 @@ export class UI {
     // against the win threshold by setSurfaceProgress() so it can reach 100%.
     this._surfaceClean = 0;
     this._surfaceComplete = false;
+    this._lastCleanMilestone = 0;
+    this._moodStageIndex = 0;
+    this._canAnnounceMood = false;
+    this._rotateHintRequested = false;
+
+    // UI-facing campaign resource contract. The economy is intentionally not
+    // live yet, but the results card and future equipment bay can consume this
+    // shape without another HUD rewrite.
+    this._campaignSupport = {
+      funds: null,
+      target: null,
+      status: 'DONATION NETWORK · STANDBY',
+      nextAid: 'SOAP · SORBENTS · WILDLIFE CARE',
+    };
 
     // Pressure Surge state. Gameplay reads this through powerActive.
     this._powerBuildup = 0;
@@ -115,6 +147,8 @@ export class UI {
     this.highScore = readStoredInt('pw_highScore', 0);
     this.highWave = readStoredInt('pw_highWave', 1);
     this._nozzleProgressSignature = '';
+    this._milestoneHideTimer = null;
+    this._objectivePulseTimer = null;
 
     this._removeStaleUI();
     this._buildHud();
@@ -124,7 +158,16 @@ export class UI {
   }
 
   _removeStaleUI() {
-    for (const id of ['clean-message', 'power-glow', 'upgrade-message', 'title-screen', 'new-player-button']) {
+    for (const id of [
+      'clean-message',
+      'clean-backdrop',
+      'power-glow',
+      'upgrade-message',
+      'milestone-message',
+      'rotate-hint',
+      'title-screen',
+      'new-player-button',
+    ]) {
       document.getElementById(id)?.remove();
     }
   }
@@ -181,11 +224,11 @@ export class UI {
     this._powerModuleEl.append(powerTitle, this._powerBarWrap, this._powerStatusEl);
     frame.appendChild(this._powerModuleEl);
 
-    // Left wing: score and short-horizon combo chain.
+    // Left wing: earned impact and short-horizon cleaning momentum.
     const scorePod = element('section', { id: 'hud-score-pod', className: 'hud-pod' });
     scorePod.setAttribute('aria-label', 'Score and combo');
     const scoreHeading = element('div', { className: 'module-heading' });
-    scoreHeading.appendChild(element('div', { className: 'hud-kicker', text: 'RUN SCORE' }));
+    scoreHeading.appendChild(element('div', { className: 'hud-kicker', text: 'RESCUE SCORE' }));
     this._highScoreEl = element('div', {
       id: 'high-score',
       text: this.highScore > 0 ? `BEST ${this.highScore.toLocaleString()}` : 'BEST —',
@@ -201,7 +244,7 @@ export class UI {
 
     this.comboEl = element('div', { id: 'combo-module' });
     this.comboEl.style.setProperty('--combo-color', COMBO_COLORS[1]);
-    this.comboEl.appendChild(element('div', { id: 'combo-label', text: 'CHAIN' }));
+    this.comboEl.appendChild(element('div', { id: 'combo-label', text: 'MOMENTUM' }));
     this._comboValueEl = element('div', {
       id: 'combo-multiplier',
       className: 'hud-fixed-number',
@@ -219,13 +262,13 @@ export class UI {
     this.comboEl.appendChild(comboBarWrap);
     scorePod.append(scoreHeading, this.scoreEl, this.comboEl);
 
-    // Center bridge: wave identity and surface-wash objective. Debris counts
+    // Center bridge: case identity and surface-wash objective. Debris counts
     // are shown here too, but only as bonus targets — never the win condition.
     const objectivePod = element('section', { id: 'hud-objective-pod', className: 'hud-pod' });
     objectivePod.setAttribute('aria-label', 'Current patient');
     const objectiveHeading = element('div', { id: 'objective-heading' });
     const waveLockup = element('div', { id: 'wave-lockup' });
-    waveLockup.appendChild(element('div', { id: 'wave-label', text: 'PATIENT' }));
+    waveLockup.appendChild(element('div', { id: 'wave-label', text: 'CASE' }));
     this.waveEl = element('div', {
       id: 'wave-number',
       className: 'hud-fixed-number',
@@ -242,11 +285,7 @@ export class UI {
       className: 'hud-fixed-number',
       text: '0%',
     });
-    // Patient mood: the disposition stage as a face, right beside the number
-    // that drives it — mood IS cleanliness.
-    this._moodEl = element('div', { id: 'mood-face', text: '' });
-    this._moodEl.setAttribute('role', 'img');
-    objectiveHeading.append(waveLockup, missionLockup, this._moodEl, this._clearanceEl);
+    objectiveHeading.append(waveLockup, missionLockup, this._clearanceEl);
 
     this._objectiveProgressWrap = element('div', { id: 'objective-progress-wrap' });
     this._objectiveProgressWrap.setAttribute('role', 'progressbar');
@@ -257,18 +296,40 @@ export class UI {
     this._objectiveProgressWrap.appendChild(this._objectiveProgressEl);
 
     const objectiveMeta = element('div', { id: 'objective-meta' });
-    objectiveMeta.appendChild(element('span', { text: 'CLEANLINESS' }));
+    objectiveMeta.appendChild(element('span', { text: 'OIL REMOVAL' }));
     this._remainingTargetsEl = element('span', {
       id: 'remaining-targets',
       className: 'hud-fixed-number',
       text: '00 BONUS',
     });
     objectiveMeta.appendChild(this._remainingTargetsEl);
-    objectivePod.append(objectiveHeading, this._objectiveProgressWrap, objectiveMeta);
+
+    const welfareModule = element('div', { id: 'welfare-module' });
+    this._moodEl = element('div', { id: 'mood-status' });
+    this._moodEl.appendChild(icon('welfare'));
+    const welfareCopy = element('div', { id: 'welfare-copy' });
+    welfareCopy.appendChild(element('span', { text: 'SUBJECT WELFARE' }));
+    this._moodLabelEl = element('strong', { id: 'mood-label', text: 'DISTRESSED' });
+    welfareCopy.appendChild(this._moodLabelEl);
+    this._moodPipsEl = element('div', { id: 'mood-pips' });
+    for (let i = 0; i < MOOD_STAGES.length; i++) {
+      this._moodPipsEl.appendChild(element('span', {
+        className: `mood-pip${i === 0 ? ' filled' : ''}`,
+      }));
+    }
+    this._moodEl.append(welfareCopy, this._moodPipsEl);
+    this._moodEl.setAttribute('role', 'img');
+    welfareModule.appendChild(this._moodEl);
+    objectivePod.append(
+      objectiveHeading,
+      this._objectiveProgressWrap,
+      objectiveMeta,
+      welfareModule,
+    );
 
     // Right wing: performance-rated pressure tier, streak-earned pattern and guards.
     const loadoutPod = element('section', { id: 'hud-loadout-pod', className: 'hud-pod' });
-    loadoutPod.setAttribute('aria-label', 'Sprayer loadout and win streak');
+    loadoutPod.setAttribute('aria-label', 'Sprayer equipment and response streak');
     const loadoutHeading = element('div', { id: 'loadout-heading', className: 'module-heading' });
     const nozzleMark = element('div', { id: 'nozzle-mark' });
     nozzleMark.appendChild(icon('nozzle'));
@@ -301,7 +362,7 @@ export class UI {
 
     const loadoutFooter = element('div', { id: 'loadout-footer' });
     this._streakEl = element('div', { id: 'streak-display' });
-    this._streakEl.appendChild(document.createTextNode('WIN STREAK'));
+    this._streakEl.appendChild(document.createTextNode('RESPONSE STREAK'));
     this._streakValueEl = element('span', {
       id: 'streak-value',
       className: 'hud-fixed-number',
@@ -330,19 +391,95 @@ export class UI {
   }
 
   _buildOverlays() {
+    this._cleanBackdropEl = element('div', { id: 'clean-backdrop' });
+    document.body.appendChild(this._cleanBackdropEl);
+
     this.cleanEl = element('div', { id: 'clean-message' });
     this.cleanEl.setAttribute('role', 'dialog');
     this.cleanEl.setAttribute('aria-modal', 'true');
     this.cleanEl.setAttribute('aria-labelledby', 'clean-title');
     this.cleanEl.setAttribute('aria-describedby', 'clean-stats');
     this.cleanEl.setAttribute('aria-hidden', 'true');
+
+    const cleanHeader = element('div', { id: 'clean-header' });
+    const cleanHeaderMark = element('div', { id: 'clean-header-mark' });
+    cleanHeaderMark.appendChild(icon('rescue'));
+    const cleanHeaderCopy = element('div', { id: 'clean-header-copy' });
+    this._cleanCaseEl = element('div', {
+      id: 'clean-case',
+      text: 'COASTAL RECOVERY LOG // CASE 01',
+    });
     this.cleanTitle = element('div', { id: 'clean-title' });
+    this._cleanSubjectEl = element('div', { id: 'clean-subject' });
+    cleanHeaderCopy.append(this._cleanCaseEl, this.cleanTitle, this._cleanSubjectEl);
+    cleanHeader.append(cleanHeaderMark, cleanHeaderCopy);
+
+    const cleanRating = element('div', { id: 'clean-rating' });
+    const cleanRatingHeading = element('div', { id: 'clean-rating-heading' });
+    this._cleanStarsEl = element('div', { id: 'clean-stars', text: '☆☆☆' });
+    this._cleanRatingLabelEl = element('div', {
+      id: 'clean-rating-label',
+      text: 'RECOVERY COMPLETE',
+    });
+    cleanRatingHeading.append(this._cleanStarsEl, this._cleanRatingLabelEl);
+    const cleanPerformanceTrack = element('div', { id: 'clean-performance-track' });
+    this._cleanPerformanceFillEl = element('div', { id: 'clean-performance-fill' });
+    cleanPerformanceTrack.appendChild(this._cleanPerformanceFillEl);
+    cleanRating.append(cleanRatingHeading, cleanPerformanceTrack);
+
     this.cleanStats = element('div', { id: 'clean-stats' });
+    const cleanMetrics = element('div', { id: 'clean-metrics' });
+    const metric = (label) => {
+      const item = element('div', { className: 'clean-metric' });
+      const value = element('strong', { text: '—' });
+      item.append(element('span', { text: label }), value);
+      cleanMetrics.appendChild(item);
+      return value;
+    };
+    this._cleanScoreEl = metric('RESCUE SCORE');
+    this._cleanTimeEl = metric('RESPONSE TIME');
+    this._cleanComboEl = metric('PEAK MOMENTUM');
+
+    const cleanProgression = element('div', { id: 'clean-progression' });
+    this._cleanStreakRowEl = element('div', { className: 'clean-progression-row' });
+    this._cleanStreakRowEl.append(
+      element('span', { text: 'FIELD RECORD' }),
+      element('strong', { text: 'STREAK HELD' }),
+    );
+    this._cleanPressureRowEl = element('div', { className: 'clean-progression-row' });
+    this._cleanPressureRowEl.append(
+      element('span', { text: 'EQUIPMENT' }),
+      element('strong', { text: 'PRESSURE RATING HELD' }),
+    );
+    this._cleanNearMissEl = element('div', {
+      id: 'clean-near-miss',
+      text: 'NEXT RATING: KEEP THE RESPONSE MOVING',
+    });
+    cleanProgression.append(
+      this._cleanStreakRowEl,
+      this._cleanPressureRowEl,
+      this._cleanNearMissEl,
+    );
+
+    const supportPreview = element('div', { id: 'community-support-preview' });
+    const supportMark = element('div', { id: 'community-support-mark' });
+    supportMark.appendChild(icon('lock'));
+    const supportCopy = element('div', { id: 'community-support-copy' });
+    supportCopy.appendChild(element('span', { text: 'COMMUNITY RESPONSE' }));
+    this._communityStatusEl = element('strong', {
+      text: this._campaignSupport.status,
+    });
+    this._communityAidEl = element('small', { text: this._campaignSupport.nextAid });
+    supportCopy.append(this._communityStatusEl, this._communityAidEl);
+    supportPreview.append(supportMark, supportCopy);
+
+    this.cleanStats.append(cleanMetrics, cleanProgression, supportPreview);
+
     const cleanActions = element('div', { id: 'clean-actions' });
     this._cleanNextButton = element('button', { id: 'clean-next-button' });
     this._cleanNextButton.type = 'button';
     this._cleanNextButton.disabled = true;
-    this._cleanNextLabel = element('span', { text: 'NEXT PATIENT' });
+    this._cleanNextLabel = element('span', { text: 'DEPLOY TO NEXT CASE' });
     this._cleanNextButton.append(this._cleanNextLabel, icon('next'));
     this._cleanNextButton.addEventListener('pointerdown', (event) => event.stopPropagation());
     this._cleanNextButton.addEventListener('click', (event) => {
@@ -363,12 +500,36 @@ export class UI {
     // pinned to the corner of the results card.
     this._polaroidEl = element('img', { id: 'clean-polaroid' });
     this._polaroidEl.alt = 'Snapshot of the rescued patient';
-    this.cleanEl.append(this._polaroidEl, this.cleanTitle, this.cleanStats, cleanActions);
+    this.cleanEl.append(
+      this._polaroidEl,
+      cleanHeader,
+      cleanRating,
+      this.cleanStats,
+      cleanActions,
+    );
     document.body.appendChild(this.cleanEl);
     this._cleanRevealFrame = null;
 
     this._powerGlowEl = element('div', { id: 'power-glow' });
     document.body.appendChild(this._powerGlowEl);
+
+    this._milestoneEl = element('div', { id: 'milestone-message' });
+    this._milestoneEl.setAttribute('aria-live', 'polite');
+    this._milestoneKickerEl = element('div', {
+      id: 'milestone-kicker',
+      text: 'SUBJECT RESPONSE',
+    });
+    this._milestoneTitleEl = element('div', {
+      id: 'milestone-title',
+      text: 'TRUST BUILDING',
+    });
+    this._milestoneEl.append(this._milestoneKickerEl, this._milestoneTitleEl);
+    document.body.appendChild(this._milestoneEl);
+
+    // Rotation affordance — shown each patient until the player rotates once.
+    this._rotateHintEl = element('div', { id: 'rotate-hint' });
+    this._rotateHintEl.innerHTML = '⟲&nbsp; RIGHT-DRAG or ◄ ► TO ROTATE';
+    document.body.appendChild(this._rotateHintEl);
 
     this._upgradeEl = element('div', { id: 'upgrade-message' });
     this._upgradeTitleEl = element('div', { id: 'upgrade-title' });
@@ -379,19 +540,19 @@ export class UI {
 
     this._titleEl = element('div', { id: 'title-screen' });
     const titleEmblem = element('div', { id: 'title-emblem' });
-    titleEmblem.appendChild(icon('nozzle'));
+    titleEmblem.appendChild(icon('rescue'));
     const titleKicker = element('div', {
       id: 'title-kicker',
-      text: 'WILDLIFE RESCUE · HIGH-PRESSURE WASHING UNIT',
+      text: 'COASTAL RECOVERY INITIATIVE',
     });
     const titleName = element('div', { id: 'title-name' });
-    titleName.innerHTML = 'POWER<span>WASHER</span>';
+    titleName.innerHTML = 'OIL SPILL <span>HERO</span>';
     const titleSubtitle = element('div', {
       id: 'title-subtitle',
-      text: 'WASH AWAY THE OIL · CLEAR THE TAR · EARN THEIR TRUST',
+      text: 'RESTORE THE SHORE · RESCUE WILDLIFE · REBUILD HOPE',
     });
     const titlePrompt = element('div', { id: 'title-prompt' });
-    titlePrompt.append(icon('pointer'), document.createTextNode('HOLD TO ENGAGE'));
+    titlePrompt.append(icon('pointer'), document.createTextNode('HOLD TO BEGIN RESCUE'));
     this._titlePromptEl = titlePrompt;
     this._titleEl.append(titleEmblem, titleKicker, titleName, titleSubtitle, titlePrompt);
     document.body.appendChild(this._titleEl);
@@ -409,6 +570,8 @@ export class UI {
     this._hitsThisWave = 0;
     this._surfaceClean = 0;
     this._surfaceComplete = false;
+    this._lastCleanMilestone = 0;
+    this._canAnnounceMood = true;
 
     this.waveEl.textContent = String(waveNumber).padStart(2, '0');
     this._levelNameEl.textContent = context.levelName || 'INCOMING PATIENT';
@@ -439,22 +602,78 @@ export class UI {
   // fraction: raw mask coverage 0..1; winFraction: the completion threshold.
   // Display normalizes against the threshold so a finished-looking surface
   // honestly reads 100% instead of stalling at 97%.
-  // face: an emoji from disposition STAGES; label feeds the aria description.
+  setRotateHint(visible) {
+    this._rotateHintRequested = !!visible;
+    this._rotateHintEl?.classList.toggle(
+      'visible',
+      this._rotateHintRequested && !this._titleVisible,
+    );
+  }
+
+  // The simulation owns the disposition stages. The HUD expresses the same
+  // state with a stable label + five-notch welfare gauge (rather than relying
+  // on platform-specific emoji artwork).
   setMood(face, label = '') {
-    if (!this._moodEl || this._moodEl.textContent === face) return;
-    this._moodEl.textContent = face;
-    this._moodEl.setAttribute('aria-label', label ? `Patient mood: ${label.toLowerCase()}` : 'Patient mood');
+    if (!this._moodEl) return;
+    const normalizedLabel = String(label || 'DISTRESSED').toUpperCase();
+    const nextStage = Math.max(0, MOOD_STAGES.indexOf(normalizedLabel));
+    const previousStage = this._moodStageIndex;
+    const changed = nextStage !== previousStage || this._moodLabelEl.textContent !== normalizedLabel;
+    if (!changed) return;
+
+    this._moodStageIndex = nextStage;
+    this._moodLabelEl.textContent = normalizedLabel;
+    this._moodEl.dataset.stage = String(nextStage);
+    this._moodEl.setAttribute('aria-label', `Subject welfare: ${normalizedLabel.toLowerCase()}`);
+    this._moodPipsEl.querySelectorAll('.mood-pip').forEach((pip, index) => {
+      pip.classList.toggle('filled', index <= nextStage);
+    });
     this._moodEl.classList.remove('mood-pop');
-    // Restart the pop animation on every change.
     void this._moodEl.offsetWidth;
     this._moodEl.classList.add('mood-pop');
+
+    if (this._canAnnounceMood && nextStage > previousStage) {
+      this._showMilestone(
+        nextStage >= MOOD_STAGES.length - 1 ? 'WELFARE RESTORED' : 'TRUST BUILDING',
+        normalizedLabel,
+        nextStage,
+      );
+    }
   }
 
   setSurfaceProgress(fraction, winFraction = 1) {
     const normalized = Math.min(1, winFraction > 0 ? fraction / winFraction : fraction);
     if (normalized === this._surfaceClean) return;
+    const previousMilestone = this._lastCleanMilestone;
     this._surfaceClean = normalized;
+    this._lastCleanMilestone = Math.min(3, Math.floor((normalized + 0.002) * 4));
+    if (this._lastCleanMilestone > previousMilestone && this._lastCleanMilestone < 4) {
+      this._objectiveProgressWrap.classList.remove('milestone-hit');
+      this._objectiveProgressWrap.dataset.milestone = String(this._lastCleanMilestone);
+      void this._objectiveProgressWrap.offsetWidth;
+      this._objectiveProgressWrap.classList.add('milestone-hit');
+      clearTimeout(this._objectivePulseTimer);
+      this._objectivePulseTimer = setTimeout(
+        () => this._objectiveProgressWrap.classList.remove('milestone-hit'),
+        680,
+      );
+    }
     this._renderObjective();
+  }
+
+  _showMilestone(kicker, title, stage = 0) {
+    if (!this._milestoneEl) return;
+    this._milestoneKickerEl.textContent = kicker;
+    this._milestoneTitleEl.textContent = title;
+    this._milestoneEl.dataset.stage = String(stage);
+    this._milestoneEl.classList.remove('visible');
+    void this._milestoneEl.offsetWidth;
+    this._milestoneEl.classList.add('visible');
+    clearTimeout(this._milestoneHideTimer);
+    this._milestoneHideTimer = setTimeout(
+      () => this._milestoneEl.classList.remove('visible'),
+      1900,
+    );
   }
 
   _renderObjective() {
@@ -635,8 +854,10 @@ export class UI {
       if (polaroid) {
         this._polaroidEl.src = polaroid;
         this._polaroidEl.classList.add('visible');
+        this.cleanEl.classList.add('has-polaroid');
       } else {
         this._polaroidEl.classList.remove('visible');
+        this.cleanEl.classList.remove('has-polaroid');
       }
     }
     const liveSummary = this.getWaveStats();
@@ -648,39 +869,68 @@ export class UI {
     const { newBest } = recordEvent || this.bankCompletionRecords();
 
     this.cleanTitle.textContent = newBest ? 'BEST RESCUE YET' : 'RESCUE COMPLETE';
+    this._cleanCaseEl.textContent = `COASTAL RECOVERY LOG // CASE ${String(this._waveNumber).padStart(2, '0')}`;
+    this._cleanSubjectEl.textContent = levelName
+      ? `${String(levelName).toUpperCase()} · CLEARED FOR RELEASE`
+      : 'SUBJECT CLEARED FOR RELEASE';
+    this._cleanScoreEl.textContent = `+${waveScore.toLocaleString()}`;
+    this._cleanTimeEl.textContent = `${elapsed}s`;
+    this._cleanComboEl.textContent = `×${peakMultiplier}`;
 
-    let statsHtml =
-      `${levelName ? `${levelName} &nbsp;·&nbsp; ` : ''}PATIENT ${String(this._waveNumber).padStart(2, '0')} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
-      `TIME ${elapsed}s &nbsp;·&nbsp; PEAK CHAIN ×${peakMultiplier}`;
+    const starsEarned = Math.max(1, Math.min(3, Math.floor(rating?.stars || 1)));
+    this._cleanStarsEl.textContent = '★'.repeat(starsEarned) + '☆'.repeat(3 - starsEarned);
+    this._cleanRatingLabelEl.textContent = RATING_LABELS[starsEarned - 1];
+    const performance = Math.max(0, Math.min(1, Number(rating?.performance || 0) / 1.03));
+    this._cleanPerformanceFillEl.style.width = `${Math.round(performance * 100)}%`;
 
-    if (rating) {
-      const stars = '★'.repeat(rating.stars) + '☆'.repeat(3 - rating.stars);
-      statsHtml += `<br><span class="clean-stars">${stars}</span>`;
-      if (rating.nearMiss) {
-        const nearMiss = rating.nearMiss;
-        statsHtml += `<br><span class="clean-near-miss">NEXT RATING: ${Math.round(nearMiss.target * 100)}% PERFORMANCE</span>`;
-      }
+    const nearMiss = rating?.nearMiss;
+    this._cleanNearMissEl.classList.toggle('visible', !!nearMiss);
+    if (nearMiss) {
+      this._cleanNearMissEl.textContent = `NEXT RATING // ${Math.round(nearMiss.target * 100)}% RESPONSE PERFORMANCE`;
     }
-    if (streakEvent) {
-      statsHtml += `<br><span class="clean-streak">${this._describeStreakEvent(streakEvent)}</span>`;
-    }
-    if (pressureEvent) {
-      statsHtml += `<br><span class="clean-streak">${this._describePressureEvent(pressureEvent)}</span>`;
-    }
-    this.cleanStats.innerHTML = statsHtml;
+
+    const streakDescription = streakEvent ? this._describeStreakEvent(streakEvent) : '';
+    const pressureDescription = pressureEvent ? this._describePressureEvent(pressureEvent) : '';
+    this._cleanStreakRowEl.classList.toggle('hidden', !streakDescription);
+    this._cleanPressureRowEl.classList.toggle('hidden', !pressureDescription);
+    this._cleanStreakRowEl.querySelector('strong').textContent = streakDescription || 'STREAK HELD';
+    this._cleanPressureRowEl.querySelector('strong').textContent = pressureDescription || 'PRESSURE RATING HELD';
+
+    this._renderCampaignSupport();
     const paddedNextWave = String(Math.max(1, nextWaveNumber)).padStart(2, '0');
-    this._cleanNextLabel.textContent = `NEXT PATIENT ${paddedNextWave}`;
-    this._cleanNextButton.setAttribute('aria-label', `Continue to patient ${nextWaveNumber}`);
+    this._cleanNextLabel.textContent = `DEPLOY TO CASE ${paddedNextWave}`;
+    this._cleanNextButton.setAttribute('aria-label', `Continue to cleanup case ${nextWaveNumber}`);
     this._cleanNextButton.disabled = !this._onNextLevel;
     this._cleanNextButton.removeAttribute('aria-busy');
     this.cleanEl.setAttribute('aria-hidden', 'false');
     this._uiRoot.inert = true;
+    this._rotateHintEl?.classList.remove('visible');
+    this._milestoneEl?.classList.remove('visible');
     cancelAnimationFrame(this._cleanRevealFrame);
     this._cleanRevealFrame = requestAnimationFrame(() => {
       this._cleanRevealFrame = null;
+      this._cleanBackdropEl.classList.add('visible');
       this.cleanEl.classList.add('visible');
       this._cleanNextButton.focus({ preventScroll: true });
     });
+  }
+
+  setCampaignSupport(support = {}) {
+    this._campaignSupport = {
+      ...this._campaignSupport,
+      ...support,
+    };
+    this._renderCampaignSupport();
+  }
+
+  _renderCampaignSupport() {
+    if (!this._communityStatusEl || !this._communityAidEl) return;
+    const { funds, target, status, nextAid } = this._campaignSupport;
+    const hasLiveFund = Number.isFinite(funds) && Number.isFinite(target) && target > 0;
+    this._communityStatusEl.textContent = hasLiveFund
+      ? `$${Math.max(0, funds).toLocaleString()} / $${target.toLocaleString()}`
+      : status;
+    this._communityAidEl.textContent = nextAid;
   }
 
   _describeStreakEvent(event) {
@@ -733,12 +983,14 @@ export class UI {
     this._resetCombo();
     this._surfaceComplete = true;
     this._renderObjective();
+    this._showMilestone('COASTLINE RESTORED', 'READY FOR RELEASE', MOOD_STAGES.length);
   }
 
   hideCleanMessage() {
     cancelAnimationFrame(this._cleanRevealFrame);
     this._cleanRevealFrame = null;
     this.cleanEl.classList.remove('visible');
+    this._cleanBackdropEl.classList.remove('visible');
     this.cleanEl.setAttribute('aria-hidden', 'true');
     this._uiRoot.inert = false;
     this._cleanNextButton.disabled = true;
@@ -802,15 +1054,15 @@ export class UI {
 
   actionOcclusion(gap = 0) {
     const rect = this._hudFrameEl?.getBoundingClientRect();
-    // getBoundingClientRect() includes the HUD's entrance transform. Its
-    // translated position starts lower and moves upward, so an aim clamped
-    // during the animation could otherwise become occluded a frame later.
-    // offsetTop is the transform-free resting edge; keep whichever edge is
-    // more conservative while still reporting the live visual rectangle.
+    // The HUD lives overhead. Keep input below its most conservative resting
+    // edge while the entrance animation moves the live rectangle into place.
     const restingTop = this._hudFrameEl?.offsetTop;
-    const hudTop = Math.min(
-      rect?.top ?? window.innerHeight,
-      Number.isFinite(restingTop) ? restingTop : window.innerHeight,
+    const restingBottom = Number.isFinite(restingTop)
+      ? restingTop + (this._hudFrameEl?.offsetHeight || 0)
+      : 0;
+    const hudBottom = Math.max(
+      rect?.bottom ?? 0,
+      restingBottom,
     );
     return {
       hud: rect ? {
@@ -821,7 +1073,8 @@ export class UI {
         width: rect.width,
         height: rect.height,
       } : null,
-      safeBottom: Math.max(0, Math.min(window.innerHeight, hudTop - Math.max(0, gap))),
+      safeTop: Math.max(0, Math.min(window.innerHeight, hudBottom + Math.max(0, gap))),
+      safeBottom: window.innerHeight,
     };
   }
 
@@ -831,6 +1084,7 @@ export class UI {
     this._waveStartTime = performance.now();
     this._hudFrameEl.classList.remove('under-title');
     this._titleEl.classList.add('hidden');
+    this._rotateHintEl?.classList.toggle('visible', this._rotateHintRequested);
     setTimeout(() => this._titleEl.remove(), 620);
   }
 }

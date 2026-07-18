@@ -78,15 +78,15 @@ function makeEye(scale, lidMaterial) {
   pupilPivot.add(pupil);
 
   const catchlight = new THREE.Mesh(
-    new THREE.SphereGeometry(scale * 0.12, 8, 6),
+    new THREE.SphereGeometry(scale * 0.11, 8, 6),
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xffffff,
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 1.1,
       roughness: 0.1,
     }),
   );
-  catchlight.position.set(scale * 0.16, scale * 0.18, scale * 0.98);
+  catchlight.position.set(scale * 0.15, scale * 0.17, scale * 0.86);
   pupilPivot.add(catchlight);
   eye.add(pupilPivot);
 
@@ -108,6 +108,12 @@ function makeEye(scale, lidMaterial) {
  * @param {number[]} [config.forward]  facing direction, default +Z
  * @param {number} [config.scale]      eyeball radius
  * @param {number} [config.spacing]    center-to-center eye distance
+ * @param {number} [config.splay]      radians each eye yaws OUTWARD — match
+ *        where the model's own baked eyes sit (birds carry them on the sides)
+ * @param {Array} [config.placements]   EXPLICIT per-eye placement from
+ *        tools/find-eyes.mjs: [{position:[x,y,z], out:[x,y,z]}, ...] (left
+ *        first). Overrides position/spacing/splay — the eyes sit exactly on
+ *        the model's baked eyes, embedded into the surface.
  * @param {number} [config.tint]       eyelid color (match the subject's skin/paint)
  * @param {boolean} [config.mouth]     include the mouth decal
  * @param {number[]} [config.mouthOffset] relative to the anchor
@@ -117,23 +123,39 @@ export function createEyeKit({
   forward = [0, 0, 1],
   scale = 0.04,
   spacing = 0.09,
+  splay = 0,
+  placements = null,
   tint = 0x8a5a3a,
   mouth = true,
   mouthOffset = [0, -0.09, 0.01],
 } = {}) {
   const group = new THREE.Group();
   group.name = 'eye-kit';
-  group.position.fromArray(position);
-  group.quaternion.setFromUnitVectors(
-    new THREE.Vector3(0, 0, 1),
-    new THREE.Vector3().fromArray(forward).normalize(),
-  );
-
   const lidMaterial = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.6 });
   const left = makeEye(scale, lidMaterial);
   const right = makeEye(scale, lidMaterial);
-  left.group.position.x = -spacing / 2;
-  right.group.position.x = spacing / 2;
+
+  if (placements?.length === 2) {
+    // Exact mode: each eye at the model's own baked eye, oriented along the
+    // surface normal, embedded so it reads as part of the head.
+    const zAxis = new THREE.Vector3(0, 0, 1);
+    placements.forEach((placement, i) => {
+      const eye = i === 0 ? left : right;
+      const out = new THREE.Vector3().fromArray(placement.out).normalize();
+      eye.group.position.fromArray(placement.position).addScaledVector(out, -scale * 0.35);
+      eye.group.quaternion.setFromUnitVectors(zAxis, out);
+    });
+  } else {
+    group.position.fromArray(position);
+    group.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3().fromArray(forward).normalize(),
+    );
+    left.group.position.x = -spacing / 2;
+    right.group.position.x = spacing / 2;
+    left.group.rotation.y = -splay;
+    right.group.rotation.y = splay;
+  }
   group.add(left.group, right.group);
 
   let mouthMesh = null;
@@ -152,6 +174,8 @@ export function createEyeKit({
   const state = {
     lidOpen: 0.2,          // smoothed toward lidTarget
     lidTarget: 0.2,
+    sadness: 1,            // mirrored lid tilt — drooped outer corners
+    sadnessTarget: 1,
     pupilScale: 1,
     pupilTarget: 1,
     blinkRate: 1,          // multiplier on blink frequency
@@ -163,8 +187,9 @@ export function createEyeKit({
   const scratchQuat = new THREE.Quaternion();
   const idQuat = new THREE.Quaternion();
 
-  function setExpression({ lidOpen, pupil, blinkRate, mouthFrame }) {
+  function setExpression({ lidOpen, pupil, blinkRate, mouthFrame, sadness }) {
     if (lidOpen !== undefined) state.lidTarget = lidOpen;
+    if (sadness !== undefined) state.sadnessTarget = sadness;
     if (pupil !== undefined) state.pupilTarget = pupil;
     if (blinkRate !== undefined) state.blinkRate = blinkRate;
     if (mouthFrame !== undefined && mouthTexture) {
@@ -198,14 +223,21 @@ export function createEyeKit({
 
     state.lidOpen += (state.lidTarget - state.lidOpen) * Math.min(1, delta * 10);
     state.pupilScale += (state.pupilTarget - state.pupilScale) * Math.min(1, delta * 6);
+    state.sadness += (state.sadnessTarget - state.sadness) * Math.min(1, delta * 6);
 
     const effectiveOpen = state.lidOpen * blinkFactor;
     const lidAngle = THREE.MathUtils.lerp(0.5, -1.15, effectiveOpen);
-    left.lid.rotation.x = lidAngle;
-    right.lid.rotation.x = lidAngle;
+    // Sad lids tilt so the outer corners droop (mirrored left/right).
+    const sadTilt = state.sadness * 0.38;
+    left.lid.rotation.set(lidAngle, 0, -sadTilt);
+    right.lid.rotation.set(lidAngle, 0, sadTilt);
 
     left.pupil.scale.setScalar(state.pupilScale);
     right.pupil.scale.setScalar(state.pupilScale);
+    // Hide the sparkle while the lids are shut — a closed eye must not glow.
+    const catchVisible = effectiveOpen > 0.38;
+    left.pupilPivot.children[1].visible = catchVisible;
+    right.pupilPivot.children[1].visible = catchVisible;
 
     for (const eye of [left, right]) {
       if (state.lookTarget) {

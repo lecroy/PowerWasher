@@ -8,12 +8,17 @@
 // through posture (the buoy lists when grimy and rights itself as it shines).
 import * as THREE from 'three';
 
+// Floors are fractions of the completion denominator. `wary` sits at 1.5%
+// (about one dwelt brush spot) so
+// the eyes visibly brighten within the first couple seconds of spraying —
+// the player must know the cleaning is working immediately. The top stage
+// lands below every subject's completionTarget so the full arc always plays.
 export const STAGES = [
   { id: 'distressed', label: 'DISTRESSED', face: '😟', min: 0 },
-  { id: 'wary',       label: 'WARY',       face: '😯', min: 0.25 },
-  { id: 'trusting',   label: 'TRUSTING',   face: '🙂', min: 0.5 },
-  { id: 'happy',      label: 'HAPPY',      face: '😊', min: 0.75 },
-  { id: 'overjoyed',  label: 'OVERJOYED',  face: '🤩', min: 0.95 },
+  { id: 'wary',       label: 'WARY',       face: '😯', min: 0.015 },
+  { id: 'trusting',   label: 'TRUSTING',   face: '🙂', min: 0.32 },
+  { id: 'happy',      label: 'HAPPY',      face: '😊', min: 0.58 },
+  { id: 'overjoyed',  label: 'OVERJOYED',  face: '🤩', min: 0.8 },
 ];
 
 // Once a stage is reached, the fraction must drop this far below its floor to
@@ -23,11 +28,11 @@ const HYSTERESIS = 0.03;
 // Presentation targets per stage. `slump` doubles as the object archetype's
 // grimy list angle; `track` = whether the eyes follow the spray.
 const MOOD_PARAMS = {
-  distressed: { lidOpen: 0.14, blinkRate: 0.5, pupil: 0.85, mouthFrame: 0, shiver: 1.0,  slump: 1.0,  wiggle: 0,    track: 0 },
-  wary:       { lidOpen: 0.5,  blinkRate: 1.7, pupil: 0.9,  mouthFrame: 1, shiver: 0.45, slump: 0.6,  wiggle: 0,    track: 1 },
-  trusting:   { lidOpen: 0.85, blinkRate: 1.0, pupil: 1.0,  mouthFrame: 3, shiver: 0,    slump: 0.25, wiggle: 0.35, track: 1 },
-  happy:      { lidOpen: 1.0,  blinkRate: 1.0, pupil: 1.1,  mouthFrame: 3, shiver: 0,    slump: 0,    wiggle: 0.7,  track: 1 },
-  overjoyed:  { lidOpen: 1.0,  blinkRate: 1.3, pupil: 1.2,  mouthFrame: 4, shiver: 0,    slump: 0,    wiggle: 1.0,  track: 1 },
+  distressed: { lidOpen: 0.22, sadness: 1.0,  blinkRate: 0.5, pupil: 0.85, mouthFrame: 0, shiver: 1.0,  slump: 1.0,  wiggle: 0,    track: 0 },
+  wary:       { lidOpen: 0.5,  sadness: 0.55, blinkRate: 1.7, pupil: 0.9,  mouthFrame: 1, shiver: 0.45, slump: 0.6,  wiggle: 0,    track: 1 },
+  trusting:   { lidOpen: 0.85, sadness: 0.18, blinkRate: 1.0, pupil: 1.0,  mouthFrame: 3, shiver: 0,    slump: 0.25, wiggle: 0.35, track: 1 },
+  happy:      { lidOpen: 1.0,  sadness: 0,    blinkRate: 1.0, pupil: 1.1,  mouthFrame: 3, shiver: 0,    slump: 0,    wiggle: 0.7,  track: 1 },
+  overjoyed:  { lidOpen: 1.0,  sadness: 0,    blinkRate: 1.3, pupil: 1.2,  mouthFrame: 4, shiver: 0,    slump: 0,    wiggle: 1.0,  track: 1 },
 };
 
 const SHIVER_HZ = 12;
@@ -125,6 +130,7 @@ export class Disposition {
     if (this.eyeKit) {
       this.eyeKit.setExpression({
         lidOpen: m.lidOpen,
+        sadness: m.sadness,
         pupil: m.pupil,
         blinkRate: m.blinkRate,
         mouthFrame: m.mouthFrame,

@@ -1,0 +1,41 @@
+{
+  "task_id": "71a6c076-19ca-4074-91db-e8cdc836d692",
+  "type": "text_to_model",
+  "status": "success",
+  "input": {
+    "prompt": "Stylized game-ready coastal oil-spill cleanup skimmer vessel, compact civilian workboat with a strong readable hull silhouette, safety-orange cabin roof, rescue-teal hull panels, white superstructure, side collection booms and hoses, small radar mast, deck railings, utility lights, friendly hopeful environmental-response design, clean PBR materials, isolated single complete boat, centered origin, browser game asset, no text",
+    "negative_prompt": "people, weapons, military ship, cargo ship, photorealism, ocean, water, wake, waves, background, logo, lettering, cropped hull",
+    "model_version": "v3.1-20260211",
+    "texture": true,
+    "pbr": true,
+    "texture_quality": "standard",
+    "texture_alignment": "geometry",
+    "auto_size": true,
+    "smart_low_poly": true,
+    "export_uv": true,
+    "face_limit": 14000,
+    "geometry_quality": "standard"
+  },
+  "output": {
+    "pbr_model": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/71a6c076-19ca-4074-91db-e8cdc836d692/tripo_pbr_model_71a6c076-19ca-4074-91db-e8cdc836d692.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNzFhNmMwNzYtMTljYS00MDc0LTkxZGItZThjZGM4MzZkNjkyL3RyaXBvX3Bicl9tb2RlbF83MWE2YzA3Ni0xOWNhLTQwNzQtOTFkYi1lOGNkYzgzNmQ2OTIuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NDE5MjAwfX19XX0_&Signature=piypl-wR4qwo4DIKdOnmAH-enTRpuYUfTQXVllJhO1qnKJC6u2VMbUzr93-hRkJoLMEbZICM~B-7mHy1oEXQziMW4ArFhjqFQBMszRkpc-BcqjR~fHEEwZs7sg-vkp4ZGZufWN9kYI~~iRJOkQawFrTVuiBiQTzNnod0P-bX8rq1UJ3CVCES5plUo420omwuAlf9dh~4G710rOUlprLRZkUPlzygwVz85xYJNXGnWOpEwczFY0EaFLqOXjzthi~LrJLSX7tO9QIccFnUyojBRiWhaljlNPQpij-Az1OTpMc5Fnhf3OQaoEJHIj~Mg19~Pr4pEVLInO~Yu4S2-PV7tA__",
+    "generated_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/71a6c076-19ca-4074-91db-e8cdc836d692/text2image_71a6c076-19ca-4074-91db-e8cdc836d692.jpeg?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNzFhNmMwNzYtMTljYS00MDc0LTkxZGItZThjZGM4MzZkNjkyL3RleHQyaW1hZ2VfNzFhNmMwNzYtMTljYS00MDc0LTkxZGItZThjZGM4MzZkNjkyLmpwZWciLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=kQiCfKbkSb7qsiE3rH7W-DwfyJewQHXUUYO3E4-ia4H7qwK0xBZhmP~wXKcCEVkwmh6rJamH2sMM2nmWR22gpxvWJCH42KQzqOSpBeYz18fM8lBGTlC8yRepQQJ3fTdEA~WCDl39Z09PUCVQnld7YcAStdYX1IN7p0fwMx9EyRCRhUKO~cs2ey7iy--dhvktETvKlRgU5nxN1O0N5zcVJYzRBeQXPNE~LQY-NGBQizbyf82b69ty7eugXBUJLg0LJ5UoNbj9byQjxeGcWUajzJXMsTopqcktjGEPSjVhrZDTXVKSJudvj29Xlw8rFOFhqxhWhIkXiIFV3g6DofpgUw__",
+    "rendered_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/71a6c076-19ca-4074-91db-e8cdc836d692/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNzFhNmMwNzYtMTljYS00MDc0LTkxZGItZThjZGM4MzZkNjkyL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=dQi5nzfws0v2Py9NEz9basiHBlrE78qPtZAU0T43kZd~U0LItqtnjbm2yMOp2F9V8Et5ceCNqQcx1iIlJVhCSAuI~1TZuyKBPmJaFDdghQM3oDDBQELYZGZPCf818jPGJkj0GF95EFrTSiJGyQgB1~DHXEgV1qCibcUDHj2QJDPDsy6Os1GtRN2TO2QQMLgjajxYhP~Knnl32QhV6Fy4tHqpz1m6cpIqIHSn-8xZEPfl9qR~zJQlZ0VXDCKLbynEiEiYlKTz2G8-wfgZli34E0zQRjfMG-243FA7wtFit1i307F8ilzOlhJTIebSMoo4yu36objoyxk6QFvCKz13Ew__"
+  },
+  "progress": 100,
+  "create_time": 1784413647,
+  "consumed_credit": 30,
+  "prompt": "Stylized game-ready coastal oil-spill cleanup skimmer vessel, compact civilian workboat with a strong readable hull silhouette, safety-orange cabin roof, rescue-teal hull panels, white superstructure, side collection booms and hoses, small radar mast, deck railings, utility lights, friendly hopeful environmental-response design, clean PBR materials, isolated single complete boat, centered origin, browser game asset, no text",
+  "thumbnail": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/71a6c076-19ca-4074-91db-e8cdc836d692/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNzFhNmMwNzYtMTljYS00MDc0LTkxZGItZThjZGM4MzZkNjkyL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=dQi5nzfws0v2Py9NEz9basiHBlrE78qPtZAU0T43kZd~U0LItqtnjbm2yMOp2F9V8Et5ceCNqQcx1iIlJVhCSAuI~1TZuyKBPmJaFDdghQM3oDDBQELYZGZPCf818jPGJkj0GF95EFrTSiJGyQgB1~DHXEgV1qCibcUDHj2QJDPDsy6Os1GtRN2TO2QQMLgjajxYhP~Knnl32QhV6Fy4tHqpz1m6cpIqIHSn-8xZEPfl9qR~zJQlZ0VXDCKLbynEiEiYlKTz2G8-wfgZli34E0zQRjfMG-243FA7wtFit1i307F8ilzOlhJTIebSMoo4yu36objoyxk6QFvCKz13Ew__",
+  "queuing_num": -1,
+  "running_left_time": -1,
+  "result": {
+    "pbr_model": {
+      "type": "glb",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/71a6c076-19ca-4074-91db-e8cdc836d692/tripo_pbr_model_71a6c076-19ca-4074-91db-e8cdc836d692.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNzFhNmMwNzYtMTljYS00MDc0LTkxZGItZThjZGM4MzZkNjkyL3RyaXBvX3Bicl9tb2RlbF83MWE2YzA3Ni0xOWNhLTQwNzQtOTFkYi1lOGNkYzgzNmQ2OTIuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NDE5MjAwfX19XX0_&Signature=piypl-wR4qwo4DIKdOnmAH-enTRpuYUfTQXVllJhO1qnKJC6u2VMbUzr93-hRkJoLMEbZICM~B-7mHy1oEXQziMW4ArFhjqFQBMszRkpc-BcqjR~fHEEwZs7sg-vkp4ZGZufWN9kYI~~iRJOkQawFrTVuiBiQTzNnod0P-bX8rq1UJ3CVCES5plUo420omwuAlf9dh~4G710rOUlprLRZkUPlzygwVz85xYJNXGnWOpEwczFY0EaFLqOXjzthi~LrJLSX7tO9QIccFnUyojBRiWhaljlNPQpij-Az1OTpMc5Fnhf3OQaoEJHIj~Mg19~Pr4pEVLInO~Yu4S2-PV7tA__"
+    },
+    "rendered_image": {
+      "type": "webp",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/71a6c076-19ca-4074-91db-e8cdc836d692/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNzFhNmMwNzYtMTljYS00MDc0LTkxZGItZThjZGM4MzZkNjkyL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=dQi5nzfws0v2Py9NEz9basiHBlrE78qPtZAU0T43kZd~U0LItqtnjbm2yMOp2F9V8Et5ceCNqQcx1iIlJVhCSAuI~1TZuyKBPmJaFDdghQM3oDDBQELYZGZPCf818jPGJkj0GF95EFrTSiJGyQgB1~DHXEgV1qCibcUDHj2QJDPDsy6Os1GtRN2TO2QQMLgjajxYhP~Knnl32QhV6Fy4tHqpz1m6cpIqIHSn-8xZEPfl9qR~zJQlZ0VXDCKLbynEiEiYlKTz2G8-wfgZli34E0zQRjfMG-243FA7wtFit1i307F8ilzOlhJTIebSMoo4yu36objoyxk6QFvCKz13Ew__"
+    }
+  }
+}

@@ -14,7 +14,9 @@ export const SUBJECTS = [
     stage: 'outdoor',
     glb: () => import('../../assets/models/subjects/buoy/buoy.glb?url').then((m) => m.default),
     targetDims: [0.7, 1.4, 0.7], // meters (validator + load-time normalization)
-    paint: { maskSize: 1024 },
+    // minY: the skirt below the waterline is unreachable by spray — it must
+    // not count toward completion.
+    paint: { maskSize: 1024, minY: 0.26 },
     zones: null, // 8-octant fallback keeps the anti-cheese minimum without authoring
     globTuning: {
       // Tar globs: bonus targets riding the subject (see globSystem.js).
@@ -27,8 +29,10 @@ export const SUBJECTS = [
     },
     difficulty: {
       // Fed to the unchanged win machine + computeParForWave/computeStars.
-      completionTarget: 0.95,
-      sectorTarget: 0.82,
+      // Sweep-bot ceiling by real spraying is ~0.87 global / 0.73 worst-zone
+      // (grazing angles and the cage eat the rest) — targets sit below that.
+      completionTarget: 0.8,
+      sectorTarget: 0.58,
       grimeResistance: 1.0,
       recommendedPressureRank: 0,
       playableArea: 2600, // legacy par units — tuned for a ~2 minute tutorial job
@@ -43,15 +47,21 @@ export const SUBJECTS = [
       lookAtHeight: 0.72,
       startYaw: 0.4,
     },
+    // Unreachable-surface exclusions from `node tools/bake-reachability.mjs` —
+    // keeps the completion denominator honest (under-overhang ring).
+    reachability: {
+      data: () => import('../../assets/models/subjects/buoy/buoy.reach.json'),
+    },
     // Old Red emotes too: googly eyes on the cream band, a listing hull that
     // rights itself, and a lamp that blinks back on at release.
     disposition: {
       archetype: 'object',
       eyes: {
-        position: [0, 0.97, 0.125],
+        position: [0, 0.96, 0.115],
         forward: [0, 0, 1],
-        scale: 0.042,
-        spacing: 0.115,
+        scale: 0.062,
+        spacing: 0.155,
+        splay: 0.12,
         tint: 0xd63a30, // match the hull paint
         mouth: true,
         mouthOffset: [0, -0.1, 0.02],
@@ -68,8 +78,8 @@ export const SUBJECTS = [
     archetype: 'animal',
     stage: 'station',
     glb: () => import('../../assets/models/subjects/seagull/seagull.glb?url').then((m) => m.default),
-    targetDims: [0.31, 0.35, 0.26],
-    paint: { maskSize: 1024 },
+    targetDims: [0.26, 0.35, 0.31], // re-normalized facing +Z (find-eyes detected +X)
+    paint: { maskSize: 1024, minY: 0.008 },
     zones: null,
     globTuning: {
       targetPieces: 6,
@@ -80,8 +90,11 @@ export const SUBJECTS = [
       seed: 23,
     },
     difficulty: {
-      completionTarget: 0.95,
-      sectorTarget: 0.8,
+      // Sweep-bot ceiling by real spraying (post-reachability): 0.84 global /
+      // 0.72 worst-zone. Targets sit safely below — the bot is a conservative
+      // floor on a deliberate human, so this finishes comfortably.
+      completionTarget: 0.8,
+      sectorTarget: 0.6,
       grimeResistance: 1.15, // feathers hold oil a little longer than paint
       recommendedPressureRank: 0,
       playableArea: 3200,
@@ -98,14 +111,26 @@ export const SUBJECTS = [
     disposition: {
       archetype: 'animal',
       eyes: {
-        // From mesh probe: face surface z≈0.07 at eye height, beak below at y=0.20.
-        position: [0, 0.265, 0.074],
-        forward: [0, 0, 1],
-        scale: 0.022,
-        spacing: 0.058,
-        tint: 0xdfe3e6, // pale feather-grey lids
+        // Exact placements from `node tools/find-eyes.mjs` — sitting on the
+        // model's own baked eyes. Regenerate after any re-normalization.
+        placements: [
+          { position: [-0.0402, 0.285, 0.0699], out: [-0.6708, 0, 0.7417] },
+          { position: [0.0405, 0.2857, 0.0692], out: [0.6879, 0, 0.7258] },
+        ],
+        scale: 0.026,
+        tint: 0xaeb6bd, // feather-grey lids, darker than the sclera
         mouth: false,   // the beak is the mouth
       },
+    },
+    // A third of the bird is unwashable (under folded wing plates, belly
+    // underside) — bake-reachability keeps it out of the completion math.
+    reachability: {
+      data: () => import('../../assets/models/subjects/seagull/seagull.reach.json'),
+    },
+    // Wing split data from `node tools/find-wings.mjs` — enables real
+    // flapping in the flyaway.
+    wings: {
+      data: () => import('../../assets/models/subjects/seagull/seagull.wings.json'),
     },
     release: { type: 'flyaway' },
   },

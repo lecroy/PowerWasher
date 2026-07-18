@@ -107,13 +107,15 @@ function flyaway(release, { subject, moodGroup, effects, eyeKit }) {
         g.position.y = -0.05 * Math.sin(k * Math.PI);
         return false;
       }
+      const wings = subject.wings;
       if (t < 1.35) {
-        // Three excited hop-steps.
+        // Three excited hop-steps, wings test-fluttering on each hop.
         const k = (t - 0.5) / 0.85;
         const hop = Math.abs(Math.sin(k * Math.PI * 3));
         g.scale.y = 1 + hop * 0.04;
         g.position.y = hop * 0.28;
         g.rotation.y += rawDelta * 1.4;
+        wings?.flap(hop * 0.35);
         for (const [beat, at] of [['hop1', 0.55], ['hop2', 0.83], ['hop3', 1.11]]) {
           if (!beats[beat] && t >= at) {
             beats[beat] = true;
@@ -136,10 +138,19 @@ function flyaway(release, { subject, moodGroup, effects, eyeKit }) {
       const radius = 1.2 + f * 1.2 + exit * 26;
       const height = f * 1.2 + Math.pow(f, 3) * 14;
       g.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius - exit * 34);
-      // Bank into the turn; body-pulse suggests wingbeats.
+      // Bank into the turn.
       g.rotation.set(-0.25 - f * 0.15, angle + Math.PI / 2, 0.3, 'YXZ');
-      const flap = 1 + Math.sin(t * 16) * 0.05;
-      g.scale.set(flap, 2 - flap, flap);
+      if (wings) {
+        // Real wingbeats: open wide, then beat — deep and quick on the climb,
+        // longer glides as she recedes.
+        const beat = Math.sin(t * 19) * (0.5 - f * 0.25);
+        wings.flap(0.95 + beat);
+        g.scale.setScalar(1);
+      } else {
+        // Wingless fallback: body-pulse suggests the beat.
+        const flap = 1 + Math.sin(t * 16) * 0.05;
+        g.scale.set(flap, 2 - flap, flap);
+      }
       return t >= duration;
     },
     // Snap the keepsake mid-hop, while the bird is still on the table.

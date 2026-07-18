@@ -136,15 +136,24 @@ Kirby/Animal-Crossing warmth." Save as `concept.png` beside the model.
 2. `node tools/normalize-glb.mjs <file> --height <meters> [--yaw <deg>]` —
    fixes the naming contract, origin, scale, texture size/format, and strips
    extra PBR maps in one pass (this is expected for every Tripo output).
-3. Validate. Common failures → fixes:
+   `node tools/find-eyes.mjs <file>` detects the model's facing and prints the
+   `--yaw` fix plus manifest-ready eye placements.
+3. **`node tools/bake-reachability.mjs <file>` — MANDATORY.** Marks triangles
+   the spray can never hit (occluded under folded limbs, cavity interiors,
+   facing the table) and emits `<id>.reach.json`; wire it into the manifest's
+   `reachability` entry. Skipping this ships an UNCOMPLETABLE level whenever
+   the model has any self-occlusion. Completability must then be proven by a
+   real spray sweep (rotate + grid-aim until the win fires), not by flood
+   fills — debug fills paint unreachable texels and hide the failure.
+4. Validate. Common failures → fixes:
    - multiple materials → Tripo retexture/bake pass, or Blender MCP merge + rebake
    - UV overlap / mirroring → Blender MCP: Smart UV Project (island margin
      0.02), then bake the old-UV diffuse onto the new UVs
    - wrong scale/origin → already handled by normalize-glb
-4. Bird only: Blender MCP finishing pass — separate wing geometry, set each
-   wing's origin at its shoulder, name `wing_L`/`wing_R`, parent under
-   `subject_root`.
-5. Re-export, re-validate, in-game flood sweep.
+5. Bird only: `node tools/find-wings.mjs <file>` — finds the wing feather
+   triangles by texture color and emits `<id>.wings.json`; the loader splits
+   them into flappable shoulder-pivot sub-meshes (no Blender needed).
+6. Re-export, re-validate, in-game flood sweep + real-spray completability run.
 
 **Recipe B — Blender MCP**
 1. Blockout from primitives per concept → join → voxel remesh (0.015–0.02 m)

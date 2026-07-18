@@ -104,26 +104,37 @@ byTris.forEach((inst, i) => {
   json.nodes[inst.nodeIndex].name = i === 0 ? 'body' : `detail_${i}`;
 });
 
-// Wrapper root: uniform scale to the target height, bottom-center to origin,
-// optional yaw for facing fixes.
+// Wrapper root: uniform scale to the target height, optional yaw for facing
+// fixes, bottom-center to origin. Node TRS applies T after R*S, so the
+// centering translation is computed from the ROTATED bounds.
 const height = maxY - minY;
 if (!(height > 0)) throw new Error('degenerate bounds — cannot normalize');
 const s = opts.height / height;
-const cx = (minX + maxX) / 2;
-const cz = (minZ + maxZ) / 2;
+const theta = (opts.yaw || 0) * Math.PI / 180;
+const cosT = Math.cos(theta);
+const sinT = Math.sin(theta);
+let rMinX = Infinity, rMinY = Infinity, rMinZ = Infinity;
+let rMaxX = -Infinity, rMaxZ = -Infinity;
+for (const x of [minX, maxX]) {
+  for (const y of [minY, maxY]) {
+    for (const z of [minZ, maxZ]) {
+      const rx = (x * cosT + z * sinT) * s;
+      const rz = (-x * sinT + z * cosT) * s;
+      rMinX = Math.min(rMinX, rx); rMaxX = Math.max(rMaxX, rx);
+      rMinZ = Math.min(rMinZ, rz); rMaxZ = Math.max(rMaxZ, rz);
+      rMinY = Math.min(rMinY, y * s);
+    }
+  }
+}
 const wrapper = {
   name: 'subject_root',
   children: [...(json.scenes[json.scene ?? 0].nodes ?? [])],
-  translation: [-cx * s, -minY * s, -cz * s],
+  translation: [-(rMinX + rMaxX) / 2, -rMinY, -(rMinZ + rMaxZ) / 2],
   scale: [s, s, s],
 };
 if (opts.yaw) {
-  const half = (opts.yaw * Math.PI / 180) / 2;
+  const half = theta / 2;
   wrapper.rotation = [0, Math.sin(half), 0, Math.cos(half)];
-  // Rotation applies before the translation compensates for center/bottom; a
-  // pure yaw about the centered Y axis keeps the bounds' XZ center at the
-  // origin only for symmetric models — good enough for facing fixes, and the
-  // validator re-checks the result regardless.
 }
 json.nodes.push(wrapper);
 json.scenes[json.scene ?? 0].nodes = [json.nodes.length - 1];
@@ -138,6 +149,10 @@ if (opts.maxTexture > 0 && (json.materials?.length ?? 0) > 0) {
     delete material.emissiveTexture;
     if (material.pbrMetallicRoughness) {
       delete material.pbrMetallicRoughness.metallicRoughnessTexture;
+      // Without the texture, glTF defaults metallicFactor to 1.0 — dark
+      // chrome. Pin the stylized matte look explicitly.
+      material.pbrMetallicRoughness.metallicFactor = 0;
+      material.pbrMetallicRoughness.roughnessFactor = 0.85;
     }
   }
 

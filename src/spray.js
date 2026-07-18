@@ -33,7 +33,7 @@ export class Spray {
       emissive: 0x2266cc,
       emissiveIntensity: 1.5,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.45,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -96,12 +96,18 @@ export class Spray {
         if (object.userData.globParent) object = object.userData.globParent;
         this._normalMatrix.getNormalMatrix(first.object.matrixWorld);
         this.hitNormal.copy(first.face.normal).applyMatrix3(this._normalMatrix).normalize();
+        // Split wings paint like the body they came from.
+        const isBody = object === this._subject || object.userData.isWingOf === this._subject;
         hit = {
           object,
-          isBody: object === this._subject,
+          isBody,
           point: first.point,
           uv: first.uv ?? null,
-          faceIndex: first.faceIndex,
+          // Sub-meshes carry a map back to the full-geometry triangle index
+          // (the bake's frame of reference).
+          faceIndex: object.userData.triMap
+            ? object.userData.triMap[first.faceIndex]
+            : first.faceIndex,
           normal: this.hitNormal,
         };
       }
@@ -143,9 +149,11 @@ export class Spray {
       this.innerRing.material.opacity = 0.55;
       this.innerRing.material.emissiveIntensity = 1.2;
     }
-    const scale = this._cursorPulse * this._brushRadius;
+    // A compact reticle at the impact point — marking the aim, not the whole
+    // brush footprint, which would swallow small patients.
+    const scale = this._cursorPulse * this._brushRadius * 0.42;
     this.cursor.scale.setScalar(scale);
-    this.innerRing.scale.setScalar(scale);
+    this.innerRing.scale.setScalar(scale * 0.8);
 
     return hit;
   }
