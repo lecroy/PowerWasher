@@ -10,12 +10,18 @@ import {
   shapeForStreak,
   tierForRank,
 } from './progression.js';
-import { deriveSeed, LEVEL_GENERATOR_VERSION } from './levels.js';
+import { deriveSeed } from './rng.js';
+
+// Legacy save metadata from the flat-surface era. Kept so v1/v2 migrations
+// stay byte-stable; the level generator itself is gone.
+const LEVEL_GENERATOR_VERSION = 2;
 
 const STORAGE_KEY = 'pw_progress';
 const LEGACY_PRESSURE_KEY = 'pw_pressureUnlockScore';
-const PROGRESS_VERSION = 2;
+const PROGRESS_VERSION = 3;
 const MAX_SHIELDS = 2;
+// The Release Wall can only ever grow so far before localStorage bloats.
+const MAX_RESCUED_ENTRIES = 500;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -44,7 +50,16 @@ function defaultProgress() {
     pressureTier: 0,
     lastRatedLevel: 0,
     pendingResult: null,
+    // v3: subject ids in release order — the Release Wall's source of truth.
+    rescued: [],
   };
+}
+
+function sanitizeRescued(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64)
+    .slice(-MAX_RESCUED_ENTRIES);
 }
 
 function safeLevel(value) {
@@ -185,7 +200,20 @@ function sanitizeV2(parsed) {
     pressureTier,
     lastRatedLevel,
     pendingResult,
+    rescued: sanitizeRescued(parsed.rescued),
   };
+}
+
+// Version dispatch, exported so migrations are testable without localStorage.
+// v2 saves (the flat-surface era) keep their whole career — score, tiers,
+// streaks, banked results — and gain an empty Release Wall.
+export function normalizeStoredProgress(parsed) {
+  if (!parsed || typeof parsed !== 'object') return defaultProgress();
+  if (parsed.version === 1) return migrateV1(parsed);
+  if (parsed.version === 2 || parsed.version === PROGRESS_VERSION) {
+    return sanitizeV2(parsed);
+  }
+  return defaultProgress();
 }
 
 export function loadProgress() {
@@ -193,13 +221,9 @@ export function loadProgress() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultProgress();
     const parsed = JSON.parse(raw);
-    if (parsed.version === 1) {
-      const migrated = migrateV1(parsed);
-      saveProgress(migrated);
-      return migrated;
-    }
-    if (parsed.version === PROGRESS_VERSION) return sanitizeV2(parsed);
-    return defaultProgress();
+    const normalized = normalizeStoredProgress(parsed);
+    if (parsed.version !== PROGRESS_VERSION) saveProgress(normalized);
+    return normalized;
   } catch {
     return defaultProgress();
   }

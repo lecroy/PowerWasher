@@ -850,7 +850,7 @@
   display: block;
   margin-bottom: 8px;
   color: var(--hud-cyan);
-  content: "OPERATION COMPLETE";
+  content: "PATIENT RELEASED";
   font-size: 9px;
   font-weight: 750;
   letter-spacing: 0.32em;
@@ -1235,4 +1235,23 @@
   0% { transform: scale(0.4); }
   60% { transform: scale(1.35); }
   100% { transform: scale(1); }
+}
+
+/* Release polaroid — keepsake snapshot pinned to the results card */
+#clean-polaroid {
+  display: none;
+  position: absolute;
+  bottom: 18px;
+  right: 16px;
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border: 7px solid #f6f1e6;
+  border-bottom-width: 30px;
+  border-radius: 2px;
+  transform: rotate(-5deg);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+#clean-polaroid.visible {
+  display: block;
 }

@@ -222,10 +222,10 @@ export class UI {
     // Center bridge: wave identity and surface-wash objective. Debris counts
     // are shown here too, but only as bonus targets — never the win condition.
     const objectivePod = element('section', { id: 'hud-objective-pod', className: 'hud-pod' });
-    objectivePod.setAttribute('aria-label', 'Current wave objective');
+    objectivePod.setAttribute('aria-label', 'Current patient');
     const objectiveHeading = element('div', { id: 'objective-heading' });
     const waveLockup = element('div', { id: 'wave-lockup' });
-    waveLockup.appendChild(element('div', { id: 'wave-label', text: 'WAVE' }));
+    waveLockup.appendChild(element('div', { id: 'wave-label', text: 'PATIENT' }));
     this.waveEl = element('div', {
       id: 'wave-number',
       className: 'hud-fixed-number',
@@ -234,8 +234,8 @@ export class UI {
     waveLockup.appendChild(this.waveEl);
 
     const missionLockup = element('div', { id: 'mission-lockup' });
-    this._levelNameEl = element('div', { id: 'level-name', text: 'ACTIVE SURFACE' });
-    this._zoneNameEl = element('div', { id: 'zone-name', text: 'MARKED BOUNDARY' });
+    this._levelNameEl = element('div', { id: 'level-name', text: 'INCOMING PATIENT' });
+    this._zoneNameEl = element('div', { id: 'zone-name', text: 'INTAKE PENDING' });
     missionLockup.append(this._levelNameEl, this._zoneNameEl);
     this._clearanceEl = element('div', {
       id: 'clearance-percent',
@@ -250,14 +250,14 @@ export class UI {
 
     this._objectiveProgressWrap = element('div', { id: 'objective-progress-wrap' });
     this._objectiveProgressWrap.setAttribute('role', 'progressbar');
-    this._objectiveProgressWrap.setAttribute('aria-label', 'Surface clearance');
+    this._objectiveProgressWrap.setAttribute('aria-label', 'Cleanliness');
     this._objectiveProgressWrap.setAttribute('aria-valuemin', '0');
     this._objectiveProgressWrap.setAttribute('aria-valuemax', '100');
     this._objectiveProgressEl = element('div', { id: 'objective-progress' });
     this._objectiveProgressWrap.appendChild(this._objectiveProgressEl);
 
     const objectiveMeta = element('div', { id: 'objective-meta' });
-    objectiveMeta.appendChild(element('span', { text: 'SURFACE CLEARANCE' }));
+    objectiveMeta.appendChild(element('span', { text: 'CLEANLINESS' }));
     this._remainingTargetsEl = element('span', {
       id: 'remaining-targets',
       className: 'hud-fixed-number',
@@ -342,7 +342,7 @@ export class UI {
     this._cleanNextButton = element('button', { id: 'clean-next-button' });
     this._cleanNextButton.type = 'button';
     this._cleanNextButton.disabled = true;
-    this._cleanNextLabel = element('span', { text: 'NEXT LEVEL' });
+    this._cleanNextLabel = element('span', { text: 'NEXT PATIENT' });
     this._cleanNextButton.append(this._cleanNextLabel, icon('next'));
     this._cleanNextButton.addEventListener('pointerdown', (event) => event.stopPropagation());
     this._cleanNextButton.addEventListener('click', (event) => {
@@ -359,7 +359,11 @@ export class UI {
       this._cleanNextButton.focus({ preventScroll: true });
     });
     cleanActions.appendChild(this._cleanNextButton);
-    this.cleanEl.append(this.cleanTitle, this.cleanStats, cleanActions);
+    // Release polaroid: a keepsake snapshot of the patient at its happiest,
+    // pinned to the corner of the results card.
+    this._polaroidEl = element('img', { id: 'clean-polaroid' });
+    this._polaroidEl.alt = 'Snapshot of the rescued patient';
+    this.cleanEl.append(this._polaroidEl, this.cleanTitle, this.cleanStats, cleanActions);
     document.body.appendChild(this.cleanEl);
     this._cleanRevealFrame = null;
 
@@ -378,13 +382,13 @@ export class UI {
     titleEmblem.appendChild(icon('nozzle'));
     const titleKicker = element('div', {
       id: 'title-kicker',
-      text: 'HIGH-PRESSURE CLEANING UNIT',
+      text: 'WILDLIFE RESCUE · HIGH-PRESSURE WASHING UNIT',
     });
     const titleName = element('div', { id: 'title-name' });
     titleName.innerHTML = 'POWER<span>WASHER</span>';
     const titleSubtitle = element('div', {
       id: 'title-subtitle',
-      text: 'CLEAR THE MARKED SURFACE · BREAK DEBRIS · BUILD PRESSURE',
+      text: 'WASH AWAY THE OIL · CLEAR THE TAR · EARN THEIR TRUST',
     });
     const titlePrompt = element('div', { id: 'title-prompt' });
     titlePrompt.append(icon('pointer'), document.createTextNode('HOLD TO ENGAGE'));
@@ -407,10 +411,10 @@ export class UI {
     this._surfaceComplete = false;
 
     this.waveEl.textContent = String(waveNumber).padStart(2, '0');
-    this._levelNameEl.textContent = context.levelName || 'ACTIVE SURFACE';
+    this._levelNameEl.textContent = context.levelName || 'INCOMING PATIENT';
     this._zoneNameEl.textContent = context.zoneLabel || (context.zoneName
       ? `${context.zoneName} BOUNDARY`
-      : 'MARKED BOUNDARY');
+      : 'INTAKE PENDING');
     this._renderObjective();
   }
 
@@ -462,15 +466,15 @@ export class UI {
     this._objectiveProgressWrap.setAttribute('aria-valuenow', String(percent));
     this._objectiveProgressWrap.setAttribute(
       'aria-valuetext',
-      this._surfaceComplete ? 'Surface clear' : `Surface ${percent} percent clear`,
+      this._surfaceComplete ? 'Spotless' : `${percent} percent clean`,
     );
 
     // Debris feeds score, combos, and Pressure Surge — never the objective.
     this._remainingTargetsEl.textContent = this._surfaceComplete
-      ? 'AREA CLEAR'
+      ? 'SPOTLESS'
       : (this._remaining > 0
-        ? `${String(this._remaining).padStart(2, '0')} BONUS`
-        : 'BONUS SWEPT');
+        ? `${String(this._remaining).padStart(2, '0')} TAR`
+        : 'TAR CLEARED');
   }
 
   update(delta) {
@@ -625,7 +629,16 @@ export class UI {
     nextWaveNumber = this._waveNumber + 1,
     summary = null,
     recordEvent = null,
+    polaroid = null,
   ) {
+    if (this._polaroidEl) {
+      if (polaroid) {
+        this._polaroidEl.src = polaroid;
+        this._polaroidEl.classList.add('visible');
+      } else {
+        this._polaroidEl.classList.remove('visible');
+      }
+    }
     const liveSummary = this.getWaveStats();
     const resultSummary = summary || liveSummary;
     const elapsed = Number(resultSummary.elapsed || 0).toFixed(1);
@@ -634,10 +647,10 @@ export class UI {
 
     const { newBest } = recordEvent || this.bankCompletionRecords();
 
-    this.cleanTitle.textContent = newBest ? 'NEW RECORD' : 'SURFACE CLEAR';
+    this.cleanTitle.textContent = newBest ? 'BEST RESCUE YET' : 'RESCUE COMPLETE';
 
     let statsHtml =
-      `${levelName ? `${levelName} &nbsp;·&nbsp; ` : ''}WAVE ${this._waveNumber} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
+      `${levelName ? `${levelName} &nbsp;·&nbsp; ` : ''}PATIENT ${String(this._waveNumber).padStart(2, '0')} &nbsp;·&nbsp; +${waveScore.toLocaleString()} PTS<br>` +
       `TIME ${elapsed}s &nbsp;·&nbsp; PEAK CHAIN ×${peakMultiplier}`;
 
     if (rating) {
@@ -656,8 +669,8 @@ export class UI {
     }
     this.cleanStats.innerHTML = statsHtml;
     const paddedNextWave = String(Math.max(1, nextWaveNumber)).padStart(2, '0');
-    this._cleanNextLabel.textContent = `NEXT LEVEL ${paddedNextWave}`;
-    this._cleanNextButton.setAttribute('aria-label', `Continue to level ${nextWaveNumber}`);
+    this._cleanNextLabel.textContent = `NEXT PATIENT ${paddedNextWave}`;
+    this._cleanNextButton.setAttribute('aria-label', `Continue to patient ${nextWaveNumber}`);
     this._cleanNextButton.disabled = !this._onNextLevel;
     this._cleanNextButton.removeAttribute('aria-busy');
     this.cleanEl.setAttribute('aria-hidden', 'false');
@@ -782,7 +795,7 @@ export class UI {
     if (!this._titlePromptEl || !this._titleVisible) return;
     this._titlePromptEl.replaceChildren(
       icon(ready ? 'pointer' : 'pressure'),
-      document.createTextNode(ready ? 'HOLD TO ENGAGE' : 'PREPARING SURFACE'),
+      document.createTextNode(ready ? 'HOLD TO WASH' : 'PREPPING PATIENT'),
     );
     this._titlePromptEl.setAttribute('aria-live', 'polite');
   }

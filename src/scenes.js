@@ -40,8 +40,8 @@ void main() {
   float band1 = sin(vXZ.x * 0.55 + vXZ.y * 0.35 + time * 0.7);
   float band2 = sin(vXZ.x * 0.22 - vXZ.y * 0.61 + time * 0.43);
   float ripple = 0.5 + 0.25 * band1 + 0.25 * band2;
-  float sparkle = smoothstep(0.94, 1.0, sin(vXZ.x * 2.1 + time * 1.3) * sin(vXZ.y * 1.7 - time * 0.9));
-  vec3 color = mix(deepColor, liteColor, ripple * 0.55) + sparkle * 0.18;
+  float sparkle = smoothstep(0.965, 1.0, sin(vXZ.x * 2.1 + time * 1.3) * sin(vXZ.y * 1.7 - time * 0.9));
+  vec3 color = mix(deepColor, liteColor, ripple * 0.6) + sparkle * 0.1;
   gl_FragColor = vec4(color, 1.0);
 }
 `;
@@ -51,8 +51,8 @@ export function buildOutdoorScene(scene) {
   group.name = 'outdoor-scene';
 
   const skyUniforms = {
-    zenithColor: { value: new THREE.Color(0x63b7e6) },
-    horizonColor: { value: new THREE.Color(0xf3e5c3) },
+    zenithColor: { value: new THREE.Color(0x71c6f0) },
+    horizonColor: { value: new THREE.Color(0xffefce) },
   };
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(70, 24, 12),
@@ -67,10 +67,19 @@ export function buildOutdoorScene(scene) {
   );
   group.add(sky);
 
+  // A soft morning sun; bloom supplies the halo.
+  const sun = new THREE.Mesh(
+    new THREE.CircleGeometry(4.6, 24),
+    new THREE.MeshBasicMaterial({ color: 0xfff3d0, fog: false }),
+  );
+  sun.position.set(-24, 26, -58);
+  sun.lookAt(0, 4, 14);
+  group.add(sun);
+
   const waterUniforms = {
     time: { value: 0 },
-    deepColor: { value: new THREE.Color(0x14536b) },
-    liteColor: { value: new THREE.Color(0x3f96b8) },
+    deepColor: { value: new THREE.Color(0x2b7f9e) },
+    liteColor: { value: new THREE.Color(0x66c0d8) },
   };
   const water = new THREE.Mesh(
     new THREE.PlaneGeometry(160, 160),
@@ -85,8 +94,8 @@ export function buildOutdoorScene(scene) {
 
   const priorBackground = scene.background;
   const priorFog = scene.fog;
-  scene.background = new THREE.Color(0x9fd3ea);
-  scene.fog = new THREE.Fog(0xbfe0ee, 24, 65);
+  scene.background = new THREE.Color(0xbfe4f2);
+  scene.fog = new THREE.Fog(0xd8ecf4, 28, 68);
   scene.add(group);
 
   return {
@@ -98,6 +107,8 @@ export function buildOutdoorScene(scene) {
       scene.remove(group);
       sky.geometry.dispose();
       sky.material.dispose();
+      sun.geometry.dispose();
+      sun.material.dispose();
       water.geometry.dispose();
       water.material.dispose();
       scene.background = priorBackground;

@@ -97,9 +97,11 @@ const cameraBase = camera.position.clone();
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 
+// Threshold raised with the brighter palette so clean white paint no longer
+// blows out — bloom is for the lamp, sun, and sparkle, not the whole subject.
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.6, 0.4, 0.82
+  0.5, 0.4, 0.88
 );
 composer.addPass(bloomPass);
 
@@ -187,11 +189,12 @@ if (import.meta.env.DEV) {
 }
 
 // ── Lights ────────────────────────────────────────────────────────────────────
-scene.add(new THREE.HemisphereLight(0xeef5ff, 0x4a7a8c, 2.2));
-const key = new THREE.DirectionalLight(0xfff4e0, 3.6);
+// Cheerful morning light — the rescue should feel hopeful, not grim.
+scene.add(new THREE.HemisphereLight(0xf2f8ff, 0x6f9fb0, 2.7));
+const key = new THREE.DirectionalLight(0xfff4e0, 4.1);
 key.position.set(6, 12, 10);
 scene.add(key);
-const rim = new THREE.DirectionalLight(0x88ccff, 1.4);
+const rim = new THREE.DirectionalLight(0x9fd8ff, 1.5);
 rim.position.set(-8, 4, -6);
 scene.add(rim);
 
@@ -291,6 +294,8 @@ let eyeKit = null;
 let disposition = null;
 let activeRelease = null;
 let pendingReveal = null;
+let capturePolaroid = false;
+let polaroidData = null;
 let lastSprayContact = false;
 const lastSprayPoint = new THREE.Vector3();
 
@@ -303,7 +308,27 @@ function showCompletionReveal(reveal) {
     reveal.nextLevel,
     reveal.summary,
     reveal.recordEvent,
+    polaroidData,
   );
+  polaroidData = null;
+}
+
+// Center-crop the freshly rendered frame into a keepsake snapshot. Must run
+// synchronously after composer.render() (the drawing buffer is not preserved).
+function capturePolaroidCrop() {
+  try {
+    const source = renderer.domElement;
+    const size = Math.min(source.width, source.height) * 0.55;
+    const sx = source.width / 2 - size / 2;
+    const sy = source.height * 0.46 - size / 2;
+    const out = document.createElement('canvas');
+    out.width = 300;
+    out.height = 300;
+    out.getContext('2d').drawImage(source, sx, sy, size, size, 0, 0, 300, 300);
+    return out.toDataURL('image/jpeg', 0.72);
+  } catch {
+    return null; // a missing keepsake must never block the results flow
+  }
 }
 
 function applyStationFraming(entry) {
@@ -745,6 +770,7 @@ function animate() {
       activeRelease = null;
       completionReveal = { ...pendingReveal, delay: 0.25 };
       pendingReveal = null;
+      capturePolaroid = true; // snap the patient at its happiest
     }
     stationGroup.updateMatrixWorld(true);
   }
@@ -897,6 +923,8 @@ function animate() {
       ...nextProgress,
       levelIndex: waveNumber,
       pendingResult,
+      // The Release Wall's source of truth: every patient ever sent home.
+      rescued: [...(nextProgress.rescued ?? []), currentEntry.id],
     };
     saveProgress(progress);
     pendingPressureEvent = pressureEvent;
@@ -930,6 +958,7 @@ function animate() {
       showCompletionReveal(reveal);
     } else {
       completionReveal = reveal;
+      capturePolaroid = true;
     }
     playCleanFanfare();
   }
@@ -966,6 +995,10 @@ function animate() {
 
   if (import.meta.env.DEV) renderer.info.reset();
   composer.render();
+  if (capturePolaroid) {
+    capturePolaroid = false;
+    polaroidData = capturePolaroidCrop();
+  }
   if (debugMaskRender) {
     renderer.autoClear = false;
     renderer.clearDepth();

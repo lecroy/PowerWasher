@@ -15,7 +15,7 @@
 // reparenting, so launches work unchanged.
 import * as THREE from 'three';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
-import { createSeededRng } from './levels.js';
+import { createSeededRng } from './rng.js';
 
 const SIZE_CLASSES = [
   { name: 'small',  min: 0.034, max: 0.052, points: 10, weight: 0.45 },
