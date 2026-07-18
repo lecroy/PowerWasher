@@ -208,6 +208,39 @@ export function playBellTone(step = 0) {
   }
 }
 
+// Seagull squawk: a sawtooth with a fast downward pitch bend through a
+// bandpass, plus a breath of noise — cartoon gull, not nature documentary.
+export function playGullSquawk(intensity = 1) {
+  const ac = getCtx();
+  const now = ac.currentTime;
+  const dur = 0.16 + intensity * 0.08;
+
+  const osc = ac.createOscillator();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(880 + intensity * 320, now);
+  osc.frequency.exponentialRampToValueAtTime(420, now + dur);
+  const bp = ac.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1400;
+  bp.Q.value = 2.2;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.001, now);
+  g.gain.exponentialRampToValueAtTime(0.22 * intensity, now + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  osc.connect(bp).connect(g).connect(masterGain);
+  osc.start(now);
+  osc.stop(now + dur + 0.05);
+
+  const noise = ac.createBufferSource();
+  noise.buffer = makeNoise(ac, dur);
+  const ng = ac.createGain();
+  ng.gain.setValueAtTime(0.05 * intensity, now);
+  ng.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.7);
+  noise.connect(bp).connect(ng).connect(masterGain);
+  noise.start(now);
+  noise.stop(now + dur);
+}
+
 export function playCleanFanfare() {
   const ac = getCtx();
   const notes = [523, 659, 784, 1047]; // C5 E5 G5 C6

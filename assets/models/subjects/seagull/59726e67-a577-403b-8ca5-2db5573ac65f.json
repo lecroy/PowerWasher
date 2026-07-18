@@ -1,0 +1,39 @@
+{
+  "task_id": "59726e67-a577-403b-8ca5-2db5573ac65f",
+  "type": "text_to_model",
+  "status": "success",
+  "input": {
+    "prompt": "cute stylized cartoon seagull, standing upright on both feet, wings fully folded against body, plump rounded body, oversized round head, white and soft grey feathers, small orange beak and orange webbed feet, tiny simple dot eyes, smooth low-poly game asset, soft matte colors, Animal Crossing Kirby style, symmetric, front facing, full body, centered",
+    "negative_prompt": "pedestal, base, rock, ground, branch, perch, text, realistic feathers, spread wings, flying, fish, props",
+    "model_version": "v3.1-20260211",
+    "texture": true,
+    "pbr": true,
+    "texture_quality": "detailed",
+    "texture_alignment": "geometry",
+    "export_uv": true,
+    "face_limit": 18000,
+    "geometry_quality": "standard"
+  },
+  "output": {
+    "pbr_model": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/59726e67-a577-403b-8ca5-2db5573ac65f/tripo_pbr_model_59726e67-a577-403b-8ca5-2db5573ac65f.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNTk3MjZlNjctYTU3Ny00MDNiLThjYTUtMmRiNTU3M2FjNjVmL3RyaXBvX3Bicl9tb2RlbF81OTcyNmU2Ny1hNTc3LTQwM2ItOGNhNS0yZGI1NTczYWM2NWYuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NDE5MjAwfX19XX0_&Signature=HQv0KuYi75r7qbfROz9aZPtei~piyaG2y6qHLxtQMiTEUZh05n-ajHbPou~IjydB0zE-pDFTSLn4zicBIq8SBYJEGQs6SBGnQCQ7JlzqZjmLAouIVi3gTwbPw25-KmFLtEY5WCwnwBTZo9hOvobZ2nuI6TR1Jc5nJKLlQuDz6XtEnn~U~pqrtVjDuVQGUIuJ7PHOZTA~pO2LELj~YRNm9hayeyFQHLFM-xahTbg0F6ThrSNdsuKaDlmHBMZYYKmRXDSM-P5Fatjj-Kg6Aro4jXow2RUkyLitX-RrRae4VEt6ufxVtsUJWpse2schg6hpKQAijj4n9yHw3IHOr~HOsA__",
+    "generated_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/59726e67-a577-403b-8ca5-2db5573ac65f/text2image_59726e67-a577-403b-8ca5-2db5573ac65f.jpeg?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNTk3MjZlNjctYTU3Ny00MDNiLThjYTUtMmRiNTU3M2FjNjVmL3RleHQyaW1hZ2VfNTk3MjZlNjctYTU3Ny00MDNiLThjYTUtMmRiNTU3M2FjNjVmLmpwZWciLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=bXicPyCy~t7EvaqgXHRlKVbuL1pjESlxnzUERVghrEpEF71Vd9O7qGBMfhRCTy~w6pjskIyppR9Den1IISccGPjHEd1Bk5VCONWUV1hsA4ypc-I8hbhdgOOK5e4NGHksBHSYaXXwcd8IBfrwrff1kG0DxojruvzkS5YFJ3f~7hzLVEzUDHzSdKRIiZO2W5e0MkGeEQJ3nmskh4XEAcj0mGmJpo6t9sXjoEY39lDwcgBRbigP2A19dJho0RGU~CANtxmsnyYn9bdMWLDBgxTPTlbn-9i~3F0lVmVOHjrGPWF9y5afC-DwWH9lmNMiP1-HQzwNhJ8rZNiTnyBaqloyCA__",
+    "rendered_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/59726e67-a577-403b-8ca5-2db5573ac65f/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNTk3MjZlNjctYTU3Ny00MDNiLThjYTUtMmRiNTU3M2FjNjVmL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=P0OCYWaN5wsnm4og0UfZLue0BTI9dBeF-9TPdC4B389DNteiHkmgxpmbRGSB1uRV-LkV5DQ9a0vRUL-EViwxy7KHjZC~UU26JZ8WYjsdehQiGieg0lKYVP9u3dBKk7x3Imv1Iye3QaC1ua6U1iWqrTmnDGeo~c7tXnjShgZn0~zCAfXJ6nPNiqPSIs-3isc8Irrs0Os7hCRnGljkq-zUVBhIfS5X1tKLH-IkiO3N6Kjh1S0SuK9LqlOSJm~2DWurLIIeebH1R8CL2V0J8kpNTtIXaY2yR2YC7~Oh4ZhATW5A4P8Wf4WA7kpXn0WH8Dmo~ZpCp4xdW54dXlkSz1~tkw__"
+  },
+  "progress": 100,
+  "create_time": 1784406085,
+  "consumed_credit": 30,
+  "prompt": "cute stylized cartoon seagull, standing upright on both feet, wings fully folded against body, plump rounded body, oversized round head, white and soft grey feathers, small orange beak and orange webbed feet, tiny simple dot eyes, smooth low-poly game asset, soft matte colors, Animal Crossing Kirby style, symmetric, front facing, full body, centered",
+  "thumbnail": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/59726e67-a577-403b-8ca5-2db5573ac65f/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNTk3MjZlNjctYTU3Ny00MDNiLThjYTUtMmRiNTU3M2FjNjVmL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=P0OCYWaN5wsnm4og0UfZLue0BTI9dBeF-9TPdC4B389DNteiHkmgxpmbRGSB1uRV-LkV5DQ9a0vRUL-EViwxy7KHjZC~UU26JZ8WYjsdehQiGieg0lKYVP9u3dBKk7x3Imv1Iye3QaC1ua6U1iWqrTmnDGeo~c7tXnjShgZn0~zCAfXJ6nPNiqPSIs-3isc8Irrs0Os7hCRnGljkq-zUVBhIfS5X1tKLH-IkiO3N6Kjh1S0SuK9LqlOSJm~2DWurLIIeebH1R8CL2V0J8kpNTtIXaY2yR2YC7~Oh4ZhATW5A4P8Wf4WA7kpXn0WH8Dmo~ZpCp4xdW54dXlkSz1~tkw__",
+  "queuing_num": -1,
+  "running_left_time": -1,
+  "result": {
+    "pbr_model": {
+      "type": "glb",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/59726e67-a577-403b-8ca5-2db5573ac65f/tripo_pbr_model_59726e67-a577-403b-8ca5-2db5573ac65f.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNTk3MjZlNjctYTU3Ny00MDNiLThjYTUtMmRiNTU3M2FjNjVmL3RyaXBvX3Bicl9tb2RlbF81OTcyNmU2Ny1hNTc3LTQwM2ItOGNhNS0yZGI1NTczYWM2NWYuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NDE5MjAwfX19XX0_&Signature=HQv0KuYi75r7qbfROz9aZPtei~piyaG2y6qHLxtQMiTEUZh05n-ajHbPou~IjydB0zE-pDFTSLn4zicBIq8SBYJEGQs6SBGnQCQ7JlzqZjmLAouIVi3gTwbPw25-KmFLtEY5WCwnwBTZo9hOvobZ2nuI6TR1Jc5nJKLlQuDz6XtEnn~U~pqrtVjDuVQGUIuJ7PHOZTA~pO2LELj~YRNm9hayeyFQHLFM-xahTbg0F6ThrSNdsuKaDlmHBMZYYKmRXDSM-P5Fatjj-Kg6Aro4jXow2RUkyLitX-RrRae4VEt6ufxVtsUJWpse2schg6hpKQAijj4n9yHw3IHOr~HOsA__"
+    },
+    "rendered_image": {
+      "type": "webp",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260718/59726e67-a577-403b-8ca5-2db5573ac65f/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTgvNTk3MjZlNjctYTU3Ny00MDNiLThjYTUtMmRiNTU3M2FjNjVmL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ0MTkyMDB9fX1dfQ__&Signature=P0OCYWaN5wsnm4og0UfZLue0BTI9dBeF-9TPdC4B389DNteiHkmgxpmbRGSB1uRV-LkV5DQ9a0vRUL-EViwxy7KHjZC~UU26JZ8WYjsdehQiGieg0lKYVP9u3dBKk7x3Imv1Iye3QaC1ua6U1iWqrTmnDGeo~c7tXnjShgZn0~zCAfXJ6nPNiqPSIs-3isc8Irrs0Os7hCRnGljkq-zUVBhIfS5X1tKLH-IkiO3N6Kjh1S0SuK9LqlOSJm~2DWurLIIeebH1R8CL2V0J8kpNTtIXaY2yR2YC7~Oh4ZhATW5A4P8Wf4WA7kpXn0WH8Dmo~ZpCp4xdW54dXlkSz1~tkw__"
+    }
+  }
+}

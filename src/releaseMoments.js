@@ -8,7 +8,7 @@
 // Phase 3 ships the buoy's 'bobSparkle' (lamp relights, bell rings, proud
 // double-bob). The bird 'flyaway' and mammal beats land with their models.
 import * as THREE from 'three';
-import { playBellTone } from './audio.js';
+import { playBellTone, playGullSquawk } from './audio.js';
 
 // The buoy: anticipation dip → proud double-bob with bell tones and a droplet
 // burst → the lamp blinks on and STAYS on (bloom sells it) → wide happy eyes.
@@ -77,10 +77,77 @@ function bobSparkle(release, { subject, moodGroup, effects, eyeKit }) {
       }
       return t >= duration;
     },
+    // Snap the keepsake once the lamp has flickered on.
+    photoAt: 1.6,
   };
 }
 
-const RELEASES = { bobSparkle };
+// The bird: crouch → three hop-steps → leap into a rising spiral around the
+// station → flies for the horizon (the fog swallows it). Works rig-free on a
+// folded-wing model: banking, bobbing, and a body-pulse "flap" read as flight
+// in this art style; wing nodes upgrade it later.
+function flyaway(release, { subject, moodGroup, effects, eyeKit }) {
+  const duration = 4.4;
+  let t = 0;
+  const beats = { hop1: false, hop2: false, hop3: false, leap: false };
+  const worldPos = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+
+  eyeKit?.setExpression({ lidOpen: 1, pupil: 1.25, mouthFrame: 4 });
+
+  return {
+    update(rawDelta) {
+      t += rawDelta;
+      const g = moodGroup;
+
+      if (t < 0.5) {
+        // Anticipation crouch.
+        const k = t / 0.5;
+        g.scale.y = 1 - 0.1 * Math.sin(k * Math.PI);
+        g.position.y = -0.05 * Math.sin(k * Math.PI);
+        return false;
+      }
+      if (t < 1.35) {
+        // Three excited hop-steps.
+        const k = (t - 0.5) / 0.85;
+        const hop = Math.abs(Math.sin(k * Math.PI * 3));
+        g.scale.y = 1 + hop * 0.04;
+        g.position.y = hop * 0.28;
+        g.rotation.y += rawDelta * 1.4;
+        for (const [beat, at] of [['hop1', 0.55], ['hop2', 0.83], ['hop3', 1.11]]) {
+          if (!beats[beat] && t >= at) {
+            beats[beat] = true;
+            playGullSquawk(0.6 + Math.random() * 0.3);
+          }
+        }
+        return false;
+      }
+      if (!beats.leap) {
+        beats.leap = true;
+        playGullSquawk(1.2);
+        subject.root.getWorldPosition(worldPos);
+        effects.celebrationBurst(worldPos, up, 1.3);
+      }
+      // A tight celebratory loop the close-up camera can actually watch, then
+      // a fast climb-out toward the horizon. Fog does the goodbye.
+      const f = (t - 1.35) / (duration - 1.35);
+      const exit = Math.pow(Math.max(0, f - 0.55) / 0.45, 2);
+      const angle = f * Math.PI * 3.2;
+      const radius = 1.2 + f * 1.2 + exit * 26;
+      const height = f * 1.2 + Math.pow(f, 3) * 14;
+      g.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius - exit * 34);
+      // Bank into the turn; body-pulse suggests wingbeats.
+      g.rotation.set(-0.25 - f * 0.15, angle + Math.PI / 2, 0.3, 'YXZ');
+      const flap = 1 + Math.sin(t * 16) * 0.05;
+      g.scale.set(flap, 2 - flap, flap);
+      return t >= duration;
+    },
+    // Snap the keepsake mid-hop, while the bird is still on the table.
+    photoAt: 1.0,
+  };
+}
+
+const RELEASES = { bobSparkle, flyaway };
 
 /**
  * @param {Object} release  the manifest entry's release config ({type, ...})

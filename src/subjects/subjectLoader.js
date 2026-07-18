@@ -49,6 +49,16 @@ export async function loadSubject(entry, { anisotropy = 4 } = {}) {
     positions[i * 3 + 1] = v.y;
     positions[i * 3 + 2] = v.z;
   }
+  // Extract UVs through the attribute API, never via .array: interleaved
+  // GLBs (Tripo among them) back the attribute with the whole mixed vertex
+  // buffer, and raw-array reads would bake the coverage mask from garbage —
+  // painting then never overlaps the completion samples and the level can
+  // never finish.
+  const uvs = new Float32Array(uvAttr.count * 2);
+  for (let i = 0; i < uvAttr.count; i++) {
+    uvs[i * 2] = uvAttr.getX(i);
+    uvs[i * 2 + 1] = uvAttr.getY(i);
+  }
   const indices = geometry.index
     ? geometry.index.array
     : Uint32Array.from({ length: posAttr.count }, (_, i) => i);
@@ -61,7 +71,7 @@ export async function loadSubject(entry, { anisotropy = 4 } = {}) {
 
   const bake = bakeCoverage({
     positions,
-    uvs: uvAttr.array,
+    uvs,
     indices,
     size: entry.paint.maskSize,
     zones,

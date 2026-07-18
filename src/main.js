@@ -10,7 +10,7 @@ import { Spray } from './spray.js';
 import { Effects } from './effects.js';
 import { WaterJet } from './waterJet.js';
 import { UI } from './ui.js';
-import { buildOutdoorScene } from './scenes.js';
+import { buildOutdoorScene, buildStationScene } from './scenes.js';
 import { GlobSystem } from './globSystem.js';
 import { subjectForWave } from './subjects/manifest.js';
 import { loadSubject, disposeSubject, WORLD_SCALE } from './subjects/subjectLoader.js';
@@ -200,7 +200,17 @@ scene.add(rim);
 
 // ── Game objects ──────────────────────────────────────────────────────────────
 const clock = new THREE.Clock();
-const sceneRig = buildOutdoorScene(scene);
+
+// The scene rig follows the patient: outdoor coastal water for objects,
+// the rescue-station tent for animals. Swapped on stage change only.
+let sceneRig = null;
+let currentStage = null;
+function applyStage(stage) {
+  if (stage === currentStage) return;
+  sceneRig?.dispose();
+  sceneRig = stage === 'station' ? buildStationScene(scene) : buildOutdoorScene(scene);
+  currentStage = stage;
+}
 
 // Transform chain: stationGroup (placement + bob/roll) → spinGroup (player
 // turntable) → moodGroup (disposition posture/shiver/bounce, owned by
@@ -293,11 +303,13 @@ let globHitCooldown = 0;
 let eyeKit = null;
 let disposition = null;
 let activeRelease = null;
+let releaseElapsed = 0;
 let pendingReveal = null;
 let capturePolaroid = false;
 let polaroidData = null;
 let lastSprayContact = false;
 const lastSprayPoint = new THREE.Vector3();
+let lastHitDebug = null;
 
 function showCompletionReveal(reveal) {
   ui.showCleanMessage(
@@ -336,7 +348,8 @@ function applyStationFraming(entry) {
   camera.position.set(0, s.cameraHeight * WORLD_SCALE, s.cameraDistance * WORLD_SCALE);
   camera.lookAt(0, s.lookAtHeight * WORLD_SCALE, 0);
   cameraBase.copy(camera.position);
-  stationGroup.position.set(0, -s.waterline * WORLD_SCALE, 0);
+  const baseY = (sceneRig?.subjectBaseY ?? 0) - (s.waterline ?? 0) * WORLD_SCALE;
+  stationGroup.position.set(0, baseY, 0);
   spinGroup.rotation.set(0, s.startYaw ?? 0, 0);
   turntableYaw = s.startYaw ?? 0;
   turntablePitch = 0;
@@ -355,6 +368,7 @@ async function mountSubject(entry) {
   const next = await loadSubject(entry);
   if (subject) disposeSubject(subject);
   subject = next;
+  applyStage(entry.stage);
   moodGroup.add(subject.root);
   moodGroup.position.set(0, 0, 0);
   moodGroup.rotation.set(0, 0, 0);
@@ -676,6 +690,30 @@ if (import.meta.env.DEV) {
       turntablePitch = THREE.MathUtils.clamp(turntablePitch + pitchDelta, -PITCH_LIMIT, PITCH_LIMIT);
       return { yaw: turntableYaw, pitch: turntablePitch };
     },
+    paintProbe() {
+      if (!subject) return null;
+      let painted = 0;
+      const data = subject.grime.maskData;
+      for (let i = 0; i < data.length; i += 64) {
+        if (data[i] > 0) painted++;
+      }
+      const samples = subject.grime._sampleIndices;
+      let sampledPainted = 0;
+      let sampledClean = 0;
+      for (let i = 0; i < samples.length; i++) {
+        if (data[samples[i]] > 0) sampledPainted++;
+        if (data[samples[i]] >= 133) sampledClean++;
+      }
+      return {
+        paintedSampled: painted,
+        sampleCount: samples.length,
+        sampledPainted,
+        sampledClean,
+        erodedCount: subject.bake.erodedCount,
+        coveredCount: subject.bake.coveredCount,
+        lastHit: lastHitDebug,
+      };
+    },
   };
   window.__POWERWASHER_LEVEL_INFO__ = () => ({
     ready: gameReady,
@@ -745,7 +783,7 @@ function animate() {
     if (caTimer <= 0) caPass.uniforms.caStrength.value = 0;
   }
 
-  sceneRig.update(worldTime);
+  sceneRig?.update(worldTime);
 
   // Turntable + station bob. Frame order matters: all subject transforms are
   // final before the spray raycast so the stamp lands where the cursor shows.
@@ -755,8 +793,14 @@ function animate() {
   spinGroup.rotation.set(turntablePitch, turntableYaw, 0, 'YXZ');
   if (subject) {
     const s = subject.entry.station;
-    stationGroup.position.y = (-s.waterline + Math.sin(worldTime * 0.6) * (s.bobAmplitude ?? 0)) * WORLD_SCALE;
-    stationGroup.rotation.z = Math.sin(worldTime * 0.5 + 1.3) * 0.015;
+    if (currentStage === 'station') {
+      // On the washing table: no water bob, no roll.
+      stationGroup.position.y = sceneRig?.subjectBaseY ?? 0;
+      stationGroup.rotation.z = 0;
+    } else {
+      stationGroup.position.y = (-(s.waterline ?? 0) + Math.sin(worldTime * 0.6) * (s.bobAmplitude ?? 0)) * WORLD_SCALE;
+      stationGroup.rotation.z = Math.sin(worldTime * 0.5 + 1.3) * 0.015;
+    }
     subject.oil.oilTime.value = worldTime;
     // Mood posture/shiver/eye motion, using LAST frame's spray contact (this
     // frame's raycast hasn't run yet — one frame of lag is imperceptible and
@@ -765,12 +809,22 @@ function animate() {
       sprayContact: lastSprayContact,
       sprayWorldPoint: lastSprayContact ? lastSprayPoint : null,
     });
-    // The release moment owns the mood group's bounce while it plays.
-    if (activeRelease && activeRelease.update(rawDelta)) {
-      activeRelease = null;
-      completionReveal = { ...pendingReveal, delay: 0.25 };
-      pendingReveal = null;
-      capturePolaroid = true; // snap the patient at its happiest
+    // The release moment owns the mood group's bounce while it plays. The
+    // keepsake photo fires at the moment's authored photoAt (mid-celebration,
+    // while the patient is still in frame), not at the end.
+    if (activeRelease) {
+      const before = releaseElapsed;
+      releaseElapsed += rawDelta;
+      if (activeRelease.photoAt !== undefined
+        && before < activeRelease.photoAt && releaseElapsed >= activeRelease.photoAt) {
+        capturePolaroid = true;
+      }
+      if (activeRelease.update(rawDelta)) {
+        if (activeRelease.photoAt === undefined) capturePolaroid = true;
+        activeRelease = null;
+        completionReveal = { ...pendingReveal, delay: 0.25 };
+        pendingReveal = null;
+      }
     }
     stationGroup.updateMatrixWorld(true);
   }
@@ -793,6 +847,14 @@ function animate() {
   const hasSurfaceImpact = spray.active && !!hit && !respawnPending;
   lastSprayContact = hasSurfaceImpact;
   if (hit) lastSprayPoint.copy(hit.point);
+  if (import.meta.env.DEV && hit) {
+    lastHitDebug = {
+      isBody: hit.isBody,
+      object: hit.object?.name || hit.object?.type,
+      uv: hit.uv ? [+hit.uv.x.toFixed(4), +hit.uv.y.toFixed(4)] : null,
+      faceIndex: hit.faceIndex,
+    };
+  }
 
   if (!respawnPending && subject) ui.syncTargets(globs.objects.length);
 
@@ -953,6 +1015,7 @@ function animate() {
       : null;
     if (release) {
       activeRelease = release;
+      releaseElapsed = 0;
       pendingReveal = reveal;
     } else if (prefersReducedMotion) {
       showCompletionReveal(reveal);

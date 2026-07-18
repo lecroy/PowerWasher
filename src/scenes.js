@@ -1,5 +1,6 @@
-// Staging for subject jobs. Phase 1 ships the outdoor coastal scene (buoy);
-// the rescue-station set arrives with the first animal patient.
+// Staging for subject jobs: the outdoor coastal scene (buoy, boats) and the
+// rescue-station tent (animal patients). main.js swaps rigs when a patient's
+// stage differs from the current one.
 import * as THREE from 'three';
 
 const SKY_VERT = /* glsl */ `
@@ -45,6 +46,93 @@ void main() {
   gl_FragColor = vec4(color, 1.0);
 }
 `;
+
+// The rescue station: a warm tent interior with a washing table front and
+// center. All procedural — soft two-tone dome, wood table, towel stack,
+// bucket — in the stylized-cute register. The subject sits on the table;
+// subjectBaseY tells main.js where the tabletop is (world units).
+export function buildStationScene(scene) {
+  const group = new THREE.Group();
+  group.name = 'station-scene';
+
+  const domeUniforms = {
+    zenithColor: { value: new THREE.Color(0xe8d8bd) },   // warm canvas
+    horizonColor: { value: new THREE.Color(0xcfbda2) },
+  };
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(50, 24, 12),
+    new THREE.ShaderMaterial({
+      uniforms: domeUniforms,
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  group.add(dome);
+
+  const floor = new THREE.Mesh(
+    new THREE.CircleGeometry(40, 36),
+    new THREE.MeshStandardMaterial({ color: 0x7e938f, roughness: 0.95 }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  group.add(floor);
+
+  // Washing table: rounded top on four legs. Tabletop at 0.55m.
+  const TABLE_TOP_M = 0.55;
+  const WORLD = 4; // matches subjectLoader.WORLD_SCALE
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8a6d4c, roughness: 0.88 });
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.62, 0.26, 28), wood);
+  top.position.y = TABLE_TOP_M * WORLD - 0.13;
+  group.add(top);
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x6b5138, roughness: 0.85 });
+  for (const [x, z] of [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, TABLE_TOP_M * WORLD, 10), legMat);
+    leg.position.set(x, TABLE_TOP_M * WORLD / 2 - 0.13, z);
+    group.add(leg);
+  }
+
+  // Set dressing: towel stack and a bucket, off to the sides.
+  const towelColors = [0xd9d2c2, 0x8fb8c4, 0xd9d2c2];
+  towelColors.forEach((color, i) => {
+    const towel = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.24, 0.75),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.95 }),
+    );
+    towel.position.set(-3.4, 0.14 + i * 0.25, -2.6);
+    towel.rotation.y = (i - 1) * 0.18;
+    group.add(towel);
+  });
+  const bucket = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.34, 0.7, 16),
+    new THREE.MeshStandardMaterial({ color: 0xd8574a, roughness: 0.5, metalness: 0.15 }),
+  );
+  bucket.position.set(3.5, 0.36, -2.2);
+  group.add(bucket);
+
+  const priorBackground = scene.background;
+  const priorFog = scene.fog;
+  scene.background = new THREE.Color(0xdccbaf);
+  scene.fog = new THREE.Fog(0xd9c8ac, 26, 58);
+  scene.add(group);
+
+  return {
+    group,
+    subjectBaseY: TABLE_TOP_M * WORLD,
+    update() {},
+    dispose() {
+      scene.remove(group);
+      group.traverse((obj) => {
+        obj.geometry?.dispose();
+        const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const material of materials) material?.dispose();
+      });
+      scene.background = priorBackground;
+      scene.fog = priorFog;
+    },
+  };
+}
 
 export function buildOutdoorScene(scene) {
   const group = new THREE.Group();
@@ -100,6 +188,7 @@ export function buildOutdoorScene(scene) {
 
   return {
     group,
+    subjectBaseY: 0, // subjects float at the waterline
     update(elapsed) {
       waterUniforms.time.value = elapsed;
     },

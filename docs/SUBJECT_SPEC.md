@@ -130,17 +130,21 @@ ground shadow. Style: "cute rounded low-poly, soft matte colors,
 Kirby/Animal-Crossing warmth." Save as `concept.png` beside the model.
 
 **Recipe A — Tripo (threejs-3d-generator skill)**
-1. Image-to-3D from `concept.png`; stylized/low-poly at the archetype budget;
-   generate texture; skip rigging (or save it as `-rigged.glb`, never blocking).
-2. Validate. Common failures → fixes:
+1. Image-to-3D from `concept.png` (or text-to-3D); stylized/low-poly at the
+   archetype budget; generate texture; skip rigging (or save it as
+   `-rigged.glb`, never blocking).
+2. `node tools/normalize-glb.mjs <file> --height <meters> [--yaw <deg>]` —
+   fixes the naming contract, origin, scale, texture size/format, and strips
+   extra PBR maps in one pass (this is expected for every Tripo output).
+3. Validate. Common failures → fixes:
    - multiple materials → Tripo retexture/bake pass, or Blender MCP merge + rebake
    - UV overlap / mirroring → Blender MCP: Smart UV Project (island margin
      0.02), then bake the old-UV diffuse onto the new UVs
-   - wrong scale/origin → Blender MCP: transform + set origin to bottom-center
-3. Bird only: Blender MCP finishing pass — separate wing geometry, set each
+   - wrong scale/origin → already handled by normalize-glb
+4. Bird only: Blender MCP finishing pass — separate wing geometry, set each
    wing's origin at its shoulder, name `wing_L`/`wing_R`, parent under
    `subject_root`.
-4. Re-export, re-validate, in-game flood sweep.
+5. Re-export, re-validate, in-game flood sweep.
 
 **Recipe B — Blender MCP**
 1. Blockout from primitives per concept → join → voxel remesh (0.015–0.02 m)

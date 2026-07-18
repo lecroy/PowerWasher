@@ -59,6 +59,56 @@ export const SUBJECTS = [
     },
     release: { type: 'bobSparkle', lamp: [0, 1.18, 0] },
   },
+  {
+    id: 'seagull',
+    displayName: 'Pip',
+    speciesLabel: 'SEAGULL',
+    // Folded-wing v1: validated as 'animal' (no wing-node contract yet); the
+    // flyaway is procedural. Wing nodes upgrade this to 'bird' later.
+    archetype: 'animal',
+    stage: 'station',
+    glb: () => import('../../assets/models/subjects/seagull/seagull.glb?url').then((m) => m.default),
+    targetDims: [0.31, 0.35, 0.26],
+    paint: { maskSize: 1024 },
+    zones: null,
+    globTuning: {
+      targetPieces: 6,
+      goldChance: 0.15,
+      armorChance: 0.18,
+      clusterChance: 0.15,
+      minY: 0.03,
+      seed: 23,
+    },
+    difficulty: {
+      completionTarget: 0.95,
+      sectorTarget: 0.8,
+      grimeResistance: 1.15, // feathers hold oil a little longer than paint
+      recommendedPressureRank: 0,
+      playableArea: 3200,
+      topologyComplexity: 1.1,
+    },
+    station: {
+      waterline: 0,
+      bobAmplitude: 0,
+      cameraDistance: 1.0,
+      cameraHeight: 0.9,
+      lookAtHeight: 0.73,
+      startYaw: 0.3,
+    },
+    disposition: {
+      archetype: 'animal',
+      eyes: {
+        // From mesh probe: face surface z≈0.07 at eye height, beak below at y=0.20.
+        position: [0, 0.265, 0.074],
+        forward: [0, 0, 1],
+        scale: 0.022,
+        spacing: 0.058,
+        tint: 0xdfe3e6, // pale feather-grey lids
+        mouth: false,   // the beak is the mouth
+      },
+    },
+    release: { type: 'flyaway' },
+  },
 ];
 
 export function subjectForWave(wave) {
