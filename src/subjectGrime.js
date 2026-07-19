@@ -10,7 +10,7 @@ const CLEAN_BYTE = Math.ceil(0.52 * 255);
 
 // Dwell tuning transplanted from surface.js: stampFraction of full clean per
 // NOMINAL_PASS_TIME seconds at the brush center; Power Jet clears near-instantly.
-const NOMINAL_PASS_TIME = 0.06; // playtest-tuned: a touch strips grime fast, dwell finishes it
+const NOMINAL_PASS_TIME = 0.054; // playtest: ~10% faster clear per owner feedback
 const POWER_JET_RATE = 255 / 0.02;
 
 // Completion resampling: every 4th eroded texel, recomputed at most this often.

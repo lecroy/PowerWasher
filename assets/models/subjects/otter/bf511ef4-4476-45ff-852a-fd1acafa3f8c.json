@@ -1,0 +1,39 @@
+{
+  "task_id": "bf511ef4-4476-45ff-852a-fd1acafa3f8c",
+  "type": "text_to_model",
+  "status": "success",
+  "input": {
+    "prompt": "cute stylized cartoon sea otter, sitting upright on its haunches, both front paws held together at its chest, plump rounded body, big round head, warm brown and tan fur, small dark friendly eyes, little round nose, whiskers, smooth low-poly game asset, soft matte fur texture, Animal Crossing Kirby style, symmetric, front facing, full body, centered",
+    "negative_prompt": "base, rock, pedestal, water, ground, shadow, text, realistic fur, lying down, swimming, holding shell, props, stick",
+    "model_version": "v3.1-20260211",
+    "texture": true,
+    "pbr": true,
+    "texture_quality": "detailed",
+    "texture_alignment": "geometry",
+    "export_uv": true,
+    "face_limit": 18000,
+    "geometry_quality": "standard"
+  },
+  "output": {
+    "pbr_model": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260719/bf511ef4-4476-45ff-852a-fd1acafa3f8c/tripo_pbr_model_bf511ef4-4476-45ff-852a-fd1acafa3f8c.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTkvYmY1MTFlZjQtNDQ3Ni00NWZmLTg1MmEtZmQxYWNhZmEzZjhjL3RyaXBvX3Bicl9tb2RlbF9iZjUxMWVmNC00NDc2LTQ1ZmYtODUyYS1mZDFhY2FmYTNmOGMuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NTA1NjAwfX19XX0_&Signature=HttVF4BL~bJZ4pzhD-BtU7E7e8-4G2Jkgd7FpcHtDXuVpZB-q0aHtGE0AOyY7kyPelGqiuM~hZ7NMGLBhd9Tb7Hsr1KyymlYzXfQoUG7nHhJ~0cBE~8IEw17PqsM7FHV2llzHhliKyb7EwYSpkzQn7FDCiBjUT5643HWIq7EqzrwQHM66ZLIKCQYoTC-79JKVso~41-p-5whmokEnG9uJ1-cVlyhlHN4gEp4XrnhRiSPrQDRf-ytgdRJx9mYeS1cjJibTN3Xa9sBrS0PBZC7XvfcSeNWDv7KgljGvbetkbuIXLQux~PUuKCx2I0~jbJ6mJlrz4az4Ri18Soq26GJxg__",
+    "generated_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260719/bf511ef4-4476-45ff-852a-fd1acafa3f8c/text2image_bf511ef4-4476-45ff-852a-fd1acafa3f8c.jpeg?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTkvYmY1MTFlZjQtNDQ3Ni00NWZmLTg1MmEtZmQxYWNhZmEzZjhjL3RleHQyaW1hZ2VfYmY1MTFlZjQtNDQ3Ni00NWZmLTg1MmEtZmQxYWNhZmEzZjhjLmpwZWciLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ1MDU2MDB9fX1dfQ__&Signature=pUsySIcDTOETr4ixN5PAxs43~GBhd5l2Sb1c0cIH4n3ZH85ReEUyT21JyQ3UFH-fEhejdD-MamlHMnopR5W7pwfZ1bcjficVKFArKus7CI~w601S6wtgDaS~Z9GDkoLfltPO6pBK~uafkYkjj9utnDZkHhfsFpQRQVILTxWZFpRFdBm4l1Yc6wyBcx3mtV~BNCmi~-CNfBTEDjBcLMfLc8dMokefvZJr7krNNrDwAmtB1jtckBgYok3lExczZbKck5DHTyYLC5ytGRuh~hOI-ZbRxAc-TB01lBGuF37zcmQMamH8u9WEbxAdLWCxxnnVnTGolBMe6nbFbTlLIhzGew__",
+    "rendered_image": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260719/bf511ef4-4476-45ff-852a-fd1acafa3f8c/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTkvYmY1MTFlZjQtNDQ3Ni00NWZmLTg1MmEtZmQxYWNhZmEzZjhjL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ1MDU2MDB9fX1dfQ__&Signature=h4~3SBbw3Po7O~-0baR26TNOfTYL2xLO5Rvvdc8l~zdRuS2FToEUf4IYr-ykqTAWPB3VCcvuwsRqg33t-JG5co6umKwh0rIlDkcm47nFcaDXEe~7FCftchf5neoFKuBdIg~9xZv0VY~x~ZUDqCs-mNmB3ZjCGmbaZEYOj4gus0uuPwpz364wB8tl3Bzi0pveyfHzBeMf5HbzC45q7x3GoZrFOW-it3AMYEjcAx4Psv0o1z8on009NPNq-4r1vIPNjLYdvHe8rsBb2xAAS-8NooCtkAe8gt05BHPm2epdkX4hFzSdF9E2geTBlMprEgU9iroA~HVaGRV6gDXOsdmVjA__"
+  },
+  "progress": 100,
+  "create_time": 1784420374,
+  "consumed_credit": 30,
+  "prompt": "cute stylized cartoon sea otter, sitting upright on its haunches, both front paws held together at its chest, plump rounded body, big round head, warm brown and tan fur, small dark friendly eyes, little round nose, whiskers, smooth low-poly game asset, soft matte fur texture, Animal Crossing Kirby style, symmetric, front facing, full body, centered",
+  "thumbnail": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260719/bf511ef4-4476-45ff-852a-fd1acafa3f8c/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTkvYmY1MTFlZjQtNDQ3Ni00NWZmLTg1MmEtZmQxYWNhZmEzZjhjL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ1MDU2MDB9fX1dfQ__&Signature=h4~3SBbw3Po7O~-0baR26TNOfTYL2xLO5Rvvdc8l~zdRuS2FToEUf4IYr-ykqTAWPB3VCcvuwsRqg33t-JG5co6umKwh0rIlDkcm47nFcaDXEe~7FCftchf5neoFKuBdIg~9xZv0VY~x~ZUDqCs-mNmB3ZjCGmbaZEYOj4gus0uuPwpz364wB8tl3Bzi0pveyfHzBeMf5HbzC45q7x3GoZrFOW-it3AMYEjcAx4Psv0o1z8on009NPNq-4r1vIPNjLYdvHe8rsBb2xAAS-8NooCtkAe8gt05BHPm2epdkX4hFzSdF9E2geTBlMprEgU9iroA~HVaGRV6gDXOsdmVjA__",
+  "queuing_num": -1,
+  "running_left_time": -1,
+  "result": {
+    "pbr_model": {
+      "type": "glb",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260719/bf511ef4-4476-45ff-852a-fd1acafa3f8c/tripo_pbr_model_bf511ef4-4476-45ff-852a-fd1acafa3f8c.glb?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTkvYmY1MTFlZjQtNDQ3Ni00NWZmLTg1MmEtZmQxYWNhZmEzZjhjL3RyaXBvX3Bicl9tb2RlbF9iZjUxMWVmNC00NDc2LTQ1ZmYtODUyYS1mZDFhY2FmYTNmOGMuZ2xiIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg0NTA1NjAwfX19XX0_&Signature=HttVF4BL~bJZ4pzhD-BtU7E7e8-4G2Jkgd7FpcHtDXuVpZB-q0aHtGE0AOyY7kyPelGqiuM~hZ7NMGLBhd9Tb7Hsr1KyymlYzXfQoUG7nHhJ~0cBE~8IEw17PqsM7FHV2llzHhliKyb7EwYSpkzQn7FDCiBjUT5643HWIq7EqzrwQHM66ZLIKCQYoTC-79JKVso~41-p-5whmokEnG9uJ1-cVlyhlHN4gEp4XrnhRiSPrQDRf-ytgdRJx9mYeS1cjJibTN3Xa9sBrS0PBZC7XvfcSeNWDv7KgljGvbetkbuIXLQux~PUuKCx2I0~jbJ6mJlrz4az4Ri18Soq26GJxg__"
+    },
+    "rendered_image": {
+      "type": "webp",
+      "url": "https://tripo-data.rg1.data.tripo3d.com/tcli_0426be288a0c4b74a5dc3d5b9728a8e2/20260719/bf511ef4-4476-45ff-852a-fd1acafa3f8c/legacy_mesh.webp?Key-Pair-Id=K1676C64NMVM2J&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly90cmlwby1kYXRhLnJnMS5kYXRhLnRyaXBvM2QuY29tL3RjbGlfMDQyNmJlMjg4YTBjNGI3NGE1ZGMzZDViOTcyOGE4ZTIvMjAyNjA3MTkvYmY1MTFlZjQtNDQ3Ni00NWZmLTg1MmEtZmQxYWNhZmEzZjhjL2xlZ2FjeV9tZXNoLndlYnAiLCJDb25kaXRpb24iOnsiRGF0ZUxlc3NUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjE3ODQ1MDU2MDB9fX1dfQ__&Signature=h4~3SBbw3Po7O~-0baR26TNOfTYL2xLO5Rvvdc8l~zdRuS2FToEUf4IYr-ykqTAWPB3VCcvuwsRqg33t-JG5co6umKwh0rIlDkcm47nFcaDXEe~7FCftchf5neoFKuBdIg~9xZv0VY~x~ZUDqCs-mNmB3ZjCGmbaZEYOj4gus0uuPwpz364wB8tl3Bzi0pveyfHzBeMf5HbzC45q7x3GoZrFOW-it3AMYEjcAx4Psv0o1z8on009NPNq-4r1vIPNjLYdvHe8rsBb2xAAS-8NooCtkAe8gt05BHPm2epdkX4hFzSdF9E2geTBlMprEgU9iroA~HVaGRV6gDXOsdmVjA__"
+    }
+  }
+}

@@ -134,6 +134,65 @@ export const SUBJECTS = [
     },
     release: { type: 'flyaway' },
   },
+  {
+    id: 'otter',
+    displayName: 'Momo',
+    speciesLabel: 'SEA OTTER',
+    archetype: 'animal',
+    stage: 'station',
+    glb: () => import('../../assets/models/subjects/otter/otter.glb?url').then((m) => m.default),
+    targetDims: [0.39, 0.5, 0.41], // sitting otter, re-normalized facing +Z
+    paint: { maskSize: 1024, minY: 0.02 },
+    zones: null,
+    globTuning: {
+      targetPieces: 7,
+      goldChance: 0.14,
+      armorChance: 0.2,
+      clusterChance: 0.16,
+      minY: 0.05,
+      seed: 41,
+    },
+    difficulty: {
+      // Dense fur = the toughest V1 job. Targets set from a real spray sweep,
+      // not guessed (see sweep proof).
+      completionTarget: 0.8,
+      sectorTarget: 0.6,
+      grimeResistance: 1.35,
+      recommendedPressureRank: 0,
+      playableArea: 4200,
+      topologyComplexity: 1.2,
+    },
+    station: {
+      waterline: 0,
+      bobAmplitude: 0,
+      cameraDistance: 1.32,
+      cameraHeight: 1.12,
+      lookAtHeight: 0.7,
+      startYaw: 0.3,
+    },
+    disposition: {
+      archetype: 'animal',
+      eyes: {
+        // find-eyes flagged #2+#3 (79% height, forward-facing, well-separated)
+        // as the eyes — the nose (#0) and ears (#6/#8) are the decoy clusters.
+        // Verified in-game.
+        // Symmetrized from the #2/#3 cluster centers; scaled up to fully
+        // cover the model's large baked eyes.
+        placements: [
+          { position: [-0.071, 0.393, 0.098], out: [-0.75, 0, 0.66] },
+          { position: [0.071, 0.393, 0.098], out: [0.75, 0, 0.66] },
+        ],
+        scale: 0.042,
+        tint: 0x6b4a32, // brown fur lids
+        mouth: false,   // muzzle + nose read as the face
+      },
+    },
+    // Dense sitting body: paw gaps, under-chin, belly underside all unwashable.
+    reachability: {
+      data: () => import('../../assets/models/subjects/otter/otter.reach.json'),
+    },
+    release: { type: 'slideSplash' },
+  },
 ];
 
 export function subjectForWave(wave) {

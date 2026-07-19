@@ -136,8 +136,17 @@ void main() {
 
   vec3 color = mix(cleanWater, oilColor, oilMask * 0.82);
   color += foam * mix(vec3(0.62, 0.76, 0.77), vec3(0.86, 0.96, 0.91), recovery);
-  float sparkle = smoothstep(0.975, 1.0, sin(p.x * 2.1 + time * 1.3) * sin(p.y * 1.7 - time * 0.9));
-  color += sparkle * (0.045 + recovery * 0.13);
+
+  // Little drifting wave crests instead of point sparkles: sharpened sine
+  // ridges, broken into short wavelets by a slower cross-wave and scrolled
+  // with time, so they read as miniature moving waves rather than specks.
+  float c1r = pow(max(0.0, sin(p.x * 0.9 + p.y * 0.35 + time * 0.9)), 26.0);
+  float c1seg = smoothstep(0.35, 0.85, sin(p.x * 0.6 - p.y * 0.9 - time * 0.5) * 0.5 + 0.5);
+  float c2r = pow(max(0.0, sin(p.x * 0.4 - p.y * 1.1 - time * 0.7)), 26.0);
+  float c2seg = smoothstep(0.35, 0.85, sin(p.x * 1.1 + p.y * 0.5 + time * 0.4) * 0.5 + 0.5);
+  float crests = c1r * c1seg + c2r * c2seg * 0.85;
+  color += crests * mix(vec3(0.7, 0.82, 0.85), vec3(0.92, 0.98, 0.95), recovery)
+    * (0.28 + recovery * 0.35);
   gl_FragColor = vec4(color, 1.0);
 }
 `;

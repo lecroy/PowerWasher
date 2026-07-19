@@ -241,6 +241,39 @@ export function playGullSquawk(intensity = 1) {
   noise.stop(now + dur);
 }
 
+// Otter squeak/splash: a short square-wave chirp with a quick upward bend,
+// plus a filtered noise "plip" — reads as a happy sea-mammal squeak at low
+// intensity, a water splash at high.
+export function playSquelch(intensity = 1) {
+  const ac = getCtx();
+  const now = ac.currentTime;
+
+  const osc = ac.createOscillator();
+  osc.type = 'square';
+  osc.frequency.setValueAtTime(520 + intensity * 180, now);
+  osc.frequency.exponentialRampToValueAtTime(760 + intensity * 260, now + 0.09);
+  const og = ac.createGain();
+  og.gain.setValueAtTime(0.0001, now);
+  og.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+  og.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+  osc.connect(og).connect(masterGain);
+  osc.start(now);
+  osc.stop(now + 0.2);
+
+  const dur = 0.18 + intensity * 0.12;
+  const noise = ac.createBufferSource();
+  noise.buffer = makeNoise(ac, dur);
+  const lp = ac.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 900 + intensity * 1400;
+  const ng = ac.createGain();
+  ng.gain.setValueAtTime(0.14 * intensity, now);
+  ng.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  noise.connect(lp).connect(ng).connect(masterGain);
+  noise.start(now);
+  noise.stop(now + dur);
+}
+
 export function playCleanFanfare() {
   const ac = getCtx();
   const notes = [523, 659, 784, 1047]; // C5 E5 G5 C6

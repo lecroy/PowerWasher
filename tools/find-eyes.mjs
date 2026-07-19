@@ -213,8 +213,42 @@ for (let i = 0; i < clusters.length && !pair; i++) {
 }
 
 console.log(`clusters found: ${clusters.length}`);
-clusters.slice(0, 6).forEach((c, i) =>
+clusters.slice(0, 8).forEach((c, i) =>
   console.log(`  #${i}: ${c.size} texels at [${c.center.map((v) => v.toFixed(3)).join(', ')}]`));
+
+// On feature-dense faces (otter: eyes + nose + ears + paws) the largest
+// mirrored pair may be the nose or ears, so list EVERY viable mirrored pair
+// with a manifest-ready snippet. The auto-pick is a starting guess; always
+// verify in-game and choose the pair whose eyes land right.
+const emit = (a, b) => [a, b].map((center) => {
+  const out = [center[0] - hc[0], 0, center[2] - hc[2]];
+  const len = Math.hypot(...out) || 1;
+  return { position: center.map((v) => +v.toFixed(4)), out: out.map((v) => +(v / len).toFixed(4)) };
+});
+const candidatePairs = [];
+for (let i = 0; i < clusters.length; i++) {
+  for (let j = i + 1; j < clusters.length; j++) {
+    const a = clusters[i].center, b = clusters[j].center;
+    if (Math.abs(a[1] - b[1]) > 0.12 * height) continue;
+    const mX = Math.abs(a[0] + b[0] - 2 * hc[0]) < 0.2 * height && Math.abs(a[0] - b[0]) > 0.03 && Math.abs(a[2] - b[2]) < 0.06 * height;
+    const mZ = Math.abs(a[2] + b[2] - 2 * hc[2]) < 0.2 * height && Math.abs(a[2] - b[2]) > 0.03 && Math.abs(a[0] - b[0]) < 0.06 * height;
+    if (!mX && !mZ) continue;
+    const ordered = mX ? [a, b].sort((p, q) => p[0] - q[0]) : [a, b].sort((p, q) => p[2] - q[2]);
+    candidatePairs.push({ i, j, yFrac: ((a[1] + b[1]) / 2 - minY) / height, ordered });
+  }
+}
+if (candidatePairs.length > 1) {
+  // Widest, most-separated pairs first — eyes are wider-set than nose splits.
+  candidatePairs.sort((a, b) => {
+    const sep = (cp) => Math.hypot(cp.ordered[0][0] - cp.ordered[1][0], cp.ordered[0][2] - cp.ordered[1][2]);
+    return sep(b) - sep(a);
+  });
+  console.log(`\n${candidatePairs.length} mirrored candidate pairs (verify in-game; widest first — eyes are wider than a nose-split):`);
+  candidatePairs.slice(0, 12).forEach((cp) => {
+    const sep = Math.hypot(cp.ordered[0][0] - cp.ordered[1][0], cp.ordered[0][2] - cp.ordered[1][2]);
+    console.log(`  #${cp.i}+#${cp.j} @ ${(cp.yFrac * 100).toFixed(0)}% height, sep ${sep.toFixed(3)}: ${JSON.stringify(emit(cp.ordered[0], cp.ordered[1]))}`);
+  });
+}
 if (!pair) {
   console.log('NO mirrored eye pair found — try --dark 100 or --head 0.4, or place manually.');
   process.exit(1);

@@ -8,7 +8,7 @@
 // Phase 3 ships the buoy's 'bobSparkle' (lamp relights, bell rings, proud
 // double-bob). The bird 'flyaway' and mammal beats land with their models.
 import * as THREE from 'three';
-import { playBellTone, playGullSquawk } from './audio.js';
+import { playBellTone, playGullSquawk, playSquelch } from './audio.js';
 
 // The buoy: anticipation dip → proud double-bob with bell tones and a droplet
 // burst → the lamp blinks on and STAYS on (bloom sells it) → wide happy eyes.
@@ -158,7 +158,59 @@ function flyaway(release, { subject, moodGroup, effects, eyeKit }) {
   };
 }
 
-const RELEASES = { bobSparkle, flyaway };
+// The otter: a happy wiggle → paw-clap → shuffle to the table edge → slide
+// off with a splash and swim away. Rig-free — posture, hops, and a slide arc
+// on the mood group, with a splash ring from effects at the tip-over.
+function slideSplash(release, { subject, moodGroup, effects, eyeKit }) {
+  const duration = 3.6;
+  let t = 0;
+  const beats = { clap: false, splash: false };
+  const worldPos = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+
+  eyeKit?.setExpression({ lidOpen: 1, pupil: 1.2, mouthFrame: 4 });
+
+  return {
+    update(rawDelta) {
+      t += rawDelta;
+      const g = moodGroup;
+
+      if (t < 1.1) {
+        // Delighted wiggle + two paw-claps (a quick squash on each).
+        const wiggle = Math.sin(t * 9) * 0.08;
+        g.rotation.set(0, wiggle, wiggle * 0.4, 'YXZ');
+        const clap = Math.abs(Math.sin(t * Math.PI * 2.5));
+        g.scale.set(1 + (1 - clap) * 0.05, 1 - (1 - clap) * 0.06, 1);
+        if (!beats.clap && t >= 0.5) {
+          beats.clap = true;
+          playSquelch(0.7);
+        }
+        return false;
+      }
+
+      // Shuffle to the edge, then tip and slide off into the water.
+      const f = (t - 1.1) / (duration - 1.1);
+      const slide = Math.pow(f, 1.7);
+      g.position.set(0, -slide * slide * 5.2, -0.4 - slide * 4.5);
+      // Roll onto her back as she goes — the iconic otter float.
+      g.rotation.set(slide * 1.9, 0, Math.sin(t * 5) * 0.15 * (1 - f), 'YXZ');
+      g.scale.setScalar(1);
+
+      if (!beats.splash && f >= 0.42) {
+        beats.splash = true;
+        playSquelch(1.2);
+        subject.root.getWorldPosition(worldPos);
+        worldPos.y = 0;
+        effects.celebrationBurst(worldPos, up, 1.4);
+      }
+      return t >= duration;
+    },
+    // Snap the keepsake during the happy clap, still on the table.
+    photoAt: 0.75,
+  };
+}
+
+const RELEASES = { bobSparkle, flyaway, slideSplash };
 
 /**
  * @param {Object} release  the manifest entry's release config ({type, ...})
